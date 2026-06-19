@@ -1,0 +1,78 @@
+# Verify Database Connection
+
+## Quick Test
+
+```bash
+# Port-forward to backend service
+kubectl port-forward svc/aed-backend 8080:80 -n backend &
+sleep 3
+
+# Test basic health (shows server & database name)
+curl -s http://localhost:8080/ | jq .
+
+# Test actual database connection
+curl -s http://localhost:8080/health/db | jq .
+```
+
+**Expected output:**
+```json
+{"success": true, "message": "Database connection successful", "result": 1}
+```
+
+---
+
+## Check Pod Logs
+
+```bash
+# Check if app connected to DB successfully
+kubectl logs -n backend -l app.kubernetes.io/name=aed-backend --tail=30
+
+# Look for DB-related messages
+kubectl logs -n backend -l app.kubernetes.io/name=aed-backend --tail=50 | grep -iE "database|connect|sql|error"
+```
+
+---
+
+## Test Full CRUD (Create a Customer)
+
+```bash
+# Create a customer
+curl -s -X POST http://localhost:8080/api/customers \
+  -H "Content-Type: application/json" \
+  -d '{
+    "firstName": "Shubham",
+    "lastName": "Patgavkar",
+    "mobileNumber": "9876543210",
+    "address": "Hyderabad, India"
+  }' | jq .
+
+# Get all customers
+curl -s http://localhost:8080/api/customers | jq .
+```
+
+**Expected:**
+```json
+{"success": true, "message": "Customer saved successfully"}
+```
+
+---
+
+## Check Pod Status & Env
+
+```bash
+# Pods running?
+kubectl get pods -n backend
+
+# Env vars set correctly?
+kubectl exec -n backend deploy/aed-backend -- env | grep -E "DB_|KEY_VAULT"
+```
+
+---
+
+## Kill Port-Forward When Done
+
+```bash
+pkill -f "port-forward"
+```
+
+Run these and share the output! 🚀

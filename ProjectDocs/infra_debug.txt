@@ -1,0 +1,14 @@
+Delete SQL diagnostic setting
+az monitor diagnostic-settings delete \
+  --name sql-diag \
+  --resource /subscriptions/e67c8650-a125-4489-9632-1b8b095ddb56/resourceGroups/rg-prod-infra/providers/Microsoft.Sql/servers/my-prod-sql-server
+
+# Delete Key Vault diagnostic setting
+az monitor diagnostic-settings delete \
+  --name keyvault-diag \
+  --resource /subscriptions/e67c8650-a125-4489-9632-1b8b095ddb56/resourceGroups/rg-aedp-shared-inc-001/providers/Microsoft.KeyVault/vaults/aed-prod-key-vault-001
+
+# Delete AKS diagnostic setting
+az monitor diagnostic-settings delete \
+  --name aks-diag \
+  --resource /subscriptions/e67c8650-a125-4489-9632-1b8b095ddb56/resourceGroups/rg-prod-infra/providers/Microsoft.ContainerService/managedClusters/aks-prod-public

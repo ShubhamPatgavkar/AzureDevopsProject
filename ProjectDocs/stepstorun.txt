@@ -1,0 +1,128 @@
+
+  ---                                                                                                                 
+  What Was Wrong & What Was Fixed
+                                                                                                                      
+  ┌────────────────────────┬────────────────────────────────────────┬─────────────────────────────────────────────┐ 
+  │         Issue          │                 Before                 │                    After                    │   
+  ├────────────────────────┼────────────────────────────────────────┼─────────────────────────────────────────────┤
+  │ Frontend env var name  │ BACKEND_URL                            │ BACKEND_API_URL (matches what FE app reads) │
+  ├────────────────────────┼────────────────────────────────────────┼─────────────────────────────────────────────┤
+  │ Backend DB config      │ Missing entirely                       │ All 5 DB env vars added                     │
+  ├────────────────────────┼────────────────────────────────────────┼─────────────────────────────────────────────┤
+  │ Container networking   │ No network defined                     │ Shared app-network bridge                   │
+  ├────────────────────────┼────────────────────────────────────────┼─────────────────────────────────────────────┤
+  │ Startup order          │ depends_on without health checks       │ condition: service_healthy on all           │
+  ├────────────────────────┼────────────────────────────────────────┼─────────────────────────────────────────────┤
+  │ TrustServerCertificate │ Hardcoded no (breaks local SQL Server) │ Reads DB_TRUST_CERT env var, set to yes     │
+  ├────────────────────────┼────────────────────────────────────────┼─────────────────────────────────────────────┤
+  │ SQL Server data        │ Lost on restart                        │ Persisted via sqlserver_data volume         │
+  └────────────────────────┴────────────────────────────────────────┴─────────────────────────────────────────────┘
+
+  ---
+  Steps to Bring Everything Up
+
+  Step 1 — Start the stack
+
+  cd C:/AzureProject/Web-Application
+  docker compose up --build -d
+
+  Step 2 — Wait for SQL Server to be healthy
+
+  docker compose ps
+  # Wait until sqlserver shows "healthy" (can take ~30s)
+
+  Step 3 — Create the database and table
+
+  Run this to exec into the SQL Server container:
+  docker exec -it sqlserver /opt/mssql-tools18/bin/sqlcmd \
+    -S localhost -U sa -P "YourStrong@Pass123" -No
+
+  Then run these SQL commands inside the sqlcmd prompt:
+  -- Create the database
+  CREATE DATABASE AEDDatabase;
+  GO
+
+  -- Use it
+  USE AEDDatabase;
+  GO
+
+  -- Create the Customers table
+  CREATE TABLE Customers (
+      Id           INT IDENTITY(1,1) PRIMARY KEY,
+      FirstName    NVARCHAR(100)  NOT NULL,
+      LastName     NVARCHAR(100)  NOT NULL,
+      MobileNumber NVARCHAR(20)   NOT NULL,
+      Address      NVARCHAR(500)  NOT NULL,
+      CreatedAt    DATETIME2      DEFAULT GETDATE()
+  );
+  GO
+
+  -- Verify
+  SELECT * FROM Customers;
+  GO
+
+  Exit with QUIT.
+
+  Step 4 — Verify services are up
+
+  # Check backend health
+  curl http://localhost:5000/
+
+  # Open frontend
+  start http://localhost:3000
+
+  Step 5 — View logs if anything fails
+
+  docker compose logs sqlserver
+  docker compose logs backend
+  docker compose logs frontend
+
+  ---
+  Note: When deploying to Azure SQL instead of the local SQL Server container, set DB_TRUST_CERT=no (the default) and
+  update DB_SERVER to your Azure SQL server hostname.
+  
+  docker exec -it sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "YourStrong@Pass123" -d AEDDatabase -No -Q "SELECT * FROM Customers;"
+
+
+
+
+azure steps 
+
+
+  # Build and push backend
+docker build -t <acrname>.azurecr.io/backend:latest ./BE
+docker push <acrname>.azurecr.io/backend:latest
+
+# Build and push frontend
+docker build -t <acrname>.azurecr.io/frontend:latest ./FE
+docker push <acrname>.azurecr.io/frontend:latest
+
+sqlcmd -S <server>.database.windows.net -U <user> -P "<pass>" -d AEDDatabase \
+  -Q "CREATE TABLE Customers (CustomerID INT IDENTITY(1,1) PRIMARY KEY, FirstName NVARCHAR(100) NOT NULL, LastName NVARCHAR(100) NOT NULL, MobileNumber NVARCHAR(20) NOT NULL, Address NVARCHAR(500) NOT NULL, CreatedAt DATETIME DEFAULT GETDATE());"
+
+
+  DB_SERVER       = <server>.database.windows.net,1433
+DB_DATABASE     = AEDDatabase
+DB_USERNAME     = <sql-admin>
+DB_PASSWORD     = <password>
+DB_DRIVER       = ODBC Driver 18 for SQL Server
+DB_TRUST_CERT   = no
+PORT            = 5000
+
+BACKEND_API_URL = https://<backend-webapp>.azurewebsites.net
+PORT            = 3000
+
+ Terraform — Fill in the empty modules
+Here's what your main.tf and main.tf need. Want me to write the full Terraform code for all the modules and wire them into the dev environment?
+
+7. Key Differences from docker-compose
+docker-compose	Azure
+DB_SERVER=sqlserver,1433	DB_SERVER=<server>.database.windows.net,1433
+DB_TRUST_CERT=yes	DB_TRUST_CERT=no
+BACKEND_API_URL=http://backend-api:5000	BACKEND_API_URL=https://<backend-app>.azurewebsites.net
+Local SQL Server container	Azure SQL Managed/Serverless
+Images built locally	Images pulled from ACR
+Ports exposed on localhost	HTTPS via .azurewebsites.net URLs
+
+
+#use virtual env in docker file 
