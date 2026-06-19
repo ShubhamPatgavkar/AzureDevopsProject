@@ -1,0 +1,32 @@
+parameters:
+  - name: environment
+    type: string
+
+steps:
+  - task: AzureCLI@2
+    displayName: '💾 Backup Terraform State'
+    inputs:
+      azureSubscription: $(serviceConnection)
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -e
+        TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+        BACKUP_NAME="destroy-${{ parameters.environment }}-${TIMESTAMP}.tfstate"
+
+        echo "=========================================="
+        echo "Backing up state file"
+        echo "Source     : $(backendContainerName)/$(backendStateKey)"
+        echo "Destination: $(backupContainerName)/$BACKUP_NAME"
+        echo "=========================================="
+
+        az storage blob copy start \
+          --account-name $(backendStorageAccount) \
+          --destination-container $(backupContainerName) \
+          --destination-blob "$BACKUP_NAME" \
+          --source-container $(backendContainerName) \
+          --source-blob $(backendStateKey) \
+          --auth-mode login
+
+        echo "✅ Backup created: $BACKUP_NAME"
+        echo "##vso[task.setvariable variable=backupBlobName]$BACKUP_NAME"

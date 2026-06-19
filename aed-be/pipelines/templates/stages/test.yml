@@ -1,0 +1,54 @@
+parameters:
+  - name: runCondition
+    type: string
+    default: 'true'
+
+stages:
+  - stage: Test
+    displayName: '1. Run Tests'
+    condition: ${{ parameters.runCondition }}
+    jobs:
+      - job: PyTest
+        displayName: Run Pytest + Coverage
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - checkout: self
+          - task: UsePythonVersion@0
+            displayName: Use Python 3.12
+            inputs:
+              versionSpec: '3.12'
+              addToPath: true
+
+          - script: |
+              python -m pip install --upgrade pip
+              echo "Installing system dependencies for pyodbc..."
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends unixodbc-dev g++
+              echo "Installing all dependencies (production + test)..."
+              python -m pip install -r requirements-dev.txt
+            displayName: Install Dependencies
+          - script: |
+              echo "Running comprehensive test suite..."
+              python -m pytest tests/ \
+                --junitxml=$(Build.ArtifactStagingDirectory)/test-results.xml \
+                --cov=. \
+                --cov-report=xml:$(Build.ArtifactStagingDirectory)/coverage.xml \
+                --cov-report=html:$(Build.ArtifactStagingDirectory)/htmlcov \
+                --cov-report=term-missing \
+                -v
+            displayName: Run Pytest with Coverage
+            continueOnError: false
+          - task: PublishTestResults@2
+            displayName: Publish Test Results
+            condition: always()
+            inputs:
+              testResultsFormat: JUnit
+              testResultsFiles: '$(Build.ArtifactStagingDirectory)/test-results.xml'
+              testRunTitle: 'Backend - Unit Tests'
+              failTaskOnFailedTests: true
+          - task: PublishCodeCoverageResults@2
+            displayName: Publish Coverage Report
+            condition: always()
+            inputs:
+              summaryFileLocation: '$(Build.ArtifactStagingDirectory)/coverage.xml'

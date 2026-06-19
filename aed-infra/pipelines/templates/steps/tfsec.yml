@@ -1,0 +1,45 @@
+parameters:
+  - name: targetDirectory
+    type: string
+    default: '.'
+  - name: softFail
+    type: boolean
+    default: true
+  - name: tfsecVersion
+    type: string
+    default: 'v1.28.6'
+
+steps:
+  - checkout: self
+
+  - ${{ if eq(parameters.softFail, true) }}:
+    - script: |
+        curl -fsSLo tfsec https://github.com/aquasecurity/tfsec/releases/download/${{ parameters.tfsecVersion }}/tfsec-linux-amd64
+        chmod +x tfsec
+        sudo mv tfsec /usr/local/bin/
+        tfsec ${{ parameters.targetDirectory }} --soft-fail --format junit > $(Build.ArtifactStagingDirectory)/tfsec-results.xml
+      displayName: 'Execute Tfsec Static Security Scan'
+      continueOnError: true
+
+  - ${{ if eq(parameters.softFail, false) }}:
+    - script: |
+        curl -fsSLo tfsec https://github.com/aquasecurity/tfsec/releases/download/${{ parameters.tfsecVersion }}/tfsec-linux-amd64
+        chmod +x tfsec
+        sudo mv tfsec /usr/local/bin/
+        tfsec ${{ parameters.targetDirectory }} --format junit > $(Build.ArtifactStagingDirectory)/tfsec-results.xml
+      displayName: 'Execute Tfsec Static Security Scan'
+      continueOnError: false
+
+  - task: PublishTestResults@2
+    displayName: 'Publish Tfsec Scan Results to Pipeline UI'
+    inputs:
+      testResultsFormat: 'JUnit'
+      testResultsFiles: 'tfsec-results.xml'
+      searchFolder: '$(Build.ArtifactStagingDirectory)'
+      testRunTitle: 'Tfsec Static Code Analysis'
+    condition: succeededOrFailed()
+
+  - publish: $(Build.ArtifactStagingDirectory)/tfsec-results.xml
+    artifact: tfsec-report
+    displayName: 'Publish Tfsec Artifact'
+    condition: succeededOrFailed()

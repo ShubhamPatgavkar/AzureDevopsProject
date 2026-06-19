@@ -1,0 +1,8 @@
+parameters:
+  workingDirectory: ''
+
+steps:
+  - script: terraform -chdir=${{ parameters.workingDirectory }} fmt -check -recursive -no-color
+    displayName: 'Terraform Fmt Check'
+    env:
+      TF_IN_AUTOMATION: true

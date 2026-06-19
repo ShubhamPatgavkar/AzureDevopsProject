@@ -1,0 +1,43 @@
+stages:
+  - stage: DeployProd
+    displayName: 'Deploy to PROD'
+    dependsOn: PushACR
+    condition: and(in(dependencies.PushACR.result, 'Succeeded', 'Skipped'), eq(variables['Build.SourceBranch'], 'refs/heads/prod'))
+    jobs:
+      - template: templates/jobs/resolve-image-tag-job.yml
+        parameters:
+          jobName: ResolveTagProd
+          displayName: 'Resolve PROD deployment tag'
+          imageRepository: $(imageRepository)
+          acrName: $(acrName)
+          sourceTag: $(sourceEnvironmentTag)
+          sourceEnvironmentTag: $(sourceEnvironmentTag)
+          serviceConnection: $(serviceConnection)
+
+      - template: templates/jobs/promote-image-job.yml
+        parameters:
+          jobName: PromoteProd
+          displayName: 'Promote image to $(environmentTag)'
+          dependsOn: ResolveTagProd
+          resolveJobName: ResolveTagProd
+          imageRepository: $(imageRepository)
+          acrName: $(acrName)
+          acrLoginServer: $(acrLoginServer)
+          environmentTag: $(environmentTag)
+          serviceConnection: $(serviceConnection)
+
+      - template: templates/jobs/deploy-helm-job.yml
+        parameters:
+          deploymentName: DeployProdHelm
+          displayName: 'Deploy PROD with Helm'
+          dependsOn:
+            - ResolveTagProd
+            - PromoteProd
+          resolveJobName: ResolveTagProd
+          environment: prod
+          helmChartPath: $(helmChartPath)
+          namespace: $(namespace)
+          releaseName: $(releaseName)
+          aksClusterName: $(AKS_CLUSTER_NAME)
+          aksResourceGroup: $(AKS_RESOURCE_GROUP)
+          serviceConnection: $(serviceConnection)

@@ -1,0 +1,22 @@
+# Frontend Development Variables
+
+variables:
+  - name: environment
+    value: dev
+
+  - name: releaseName
+    value: aed-frontend-dev
+
+  - name: dockerHubConnection
+    value: dockerHubConnection
+
+  # Web App Deployment
+  - name: webAppName
+    value: app-aedp-frontend-dev-002              # ← UPDATE THIS
+
+  - name: resourceGroupName
+    value: rg-aedp-dev-002           # ← UPDATE THIS
+
+  # Environment Tag
+  - name: environmentTag
+    value: dev-latest

@@ -1,0 +1,31 @@
+parameters:
+  - name: workingDirectory
+    type: string
+  - name: terraformVersion
+    type: string
+    default: '1.9.5'
+  - name: dependsOn
+    type: object
+    default: []
+
+stages:
+  - stage: FormatValidate
+    displayName: '1. Format & Validate'
+    dependsOn: ${{ parameters.dependsOn }}
+
+    jobs:
+      - job: FormatAndValidate
+        displayName: 'Format Check & Validate'
+        steps:
+          - template: ../steps/terraform-init.yml
+            parameters:
+              workingDirectory: ${{ parameters.workingDirectory }}
+              terraformVersion: ${{ parameters.terraformVersion }}
+
+          - template: ../steps/fmt.yml
+            parameters:
+              workingDirectory: ${{ parameters.workingDirectory }}
+
+          - template: ../steps/validate.yml
+            parameters:
+              workingDirectory: ${{ parameters.workingDirectory }}

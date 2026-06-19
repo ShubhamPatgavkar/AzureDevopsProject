@@ -1,0 +1,64 @@
+replicaCount: 2
+
+image:
+  repository: acrsharedinc001.azurecr.io/aed-backend
+  pullPolicy: IfNotPresent
+  tag: ""
+
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  annotations:
+    azure.workload.identity/client-id: ""
+  labels:
+    azure.workload.identity/use: "true"
+  name: "backend-sa"
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 5000
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+keyVault:
+  enabled: true
+  url: ""    # ← Overridden by pipeline
+  secrets:
+    dbUsername: "sql-admin-username"
+    dbPassword: "sql-admin-password"
+
+database:
+  host: ""   # ← Overridden by pipeline
+  port: 1433
+  name: ""   # ← Overridden by pipeline
+  driver: "ODBC Driver 18 for SQL Server"
+  trustCert: "yes"  
+
+# Application Insights configuration
+appInsights:
+  enabled: true
+  connectionString: ""  # ← Overridden by pipeline
+
+
+
+networkPolicy:
+  enabled: true
+  policyTypes:
+    - Ingress
+    - Egress
+  allowFromFrontend: true

@@ -1,0 +1,131 @@
+parameters:
+  - name: stageName
+    type: string
+    default: 'ResolveTag'
+  - name: dependsOn
+    type: object
+    default: []
+  - name: imageRepository
+    type: string
+  - name: acrName
+    type: string
+  - name: acrLoginServer
+    type: string
+  - name: sourceTag
+    type: string
+  - name: serviceConnection
+    type: string
+  - name: runCondition
+    type: string
+    default: 'true'
+
+stages:
+  - stage: ${{ parameters.stageName }}
+    displayName: '1. Resolve Image Tag'
+    dependsOn: ${{ parameters.dependsOn }}
+    condition: ${{ parameters.runCondition }}
+    jobs:
+      - job: ResolveImageTag
+        displayName: 'Resolve from ${{ parameters.sourceTag }}'
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - checkout: none
+          - task: AzureCLI@2
+            displayName: 'Resolve Image Tag from ACR'
+            name: resolveTag
+            inputs:
+              azureSubscription: ${{ parameters.serviceConnection }}
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -euo pipefail
+                
+                SOURCE_TAG="${{ parameters.sourceTag }}"
+                ACR_NAME="${{ parameters.acrName }}"
+                REPO="${{ parameters.imageRepository }}"
+                DIGEST_REGEX='^sha256:[0-9a-f]{64}$'
+                
+                echo "##[section]Resolving Image Tag"
+                echo "Source Tag: $SOURCE_TAG"
+                echo "ACR: $ACR_NAME"
+                echo "Repository: $REPO"
+                
+                # Verify source tag exists
+                TAG_EXISTS=$(az acr repository show-tags \
+                  --only-show-errors \
+                  --name "$ACR_NAME" \
+                  --repository "$REPO" \
+                  --output tsv | grep -x "$SOURCE_TAG" || echo "")
+                
+                if [ -z "$TAG_EXISTS" ]; then
+                  echo "##[error]Source tag '$SOURCE_TAG' not found in ACR!"
+                  echo "##[error]Available tags:"
+                  az acr repository show-tags \
+                    --only-show-errors \
+                    --name "$ACR_NAME" \
+                    --repository "$REPO" \
+                    --orderby time_desc \
+                    --top 10 \
+                    --output table
+                  exit 1
+                fi
+                
+                echo ""
+                echo "##[section]Resolving digest for $REPO:$SOURCE_TAG"
+                
+                # Prefer repository show-manifests first (more stable across CLI versions)
+                DIGEST_RAW=$(az acr repository show-manifests \
+                  --only-show-errors \
+                  --name "$ACR_NAME" \
+                  --repository "$REPO" \
+                  --query "[?tags[?@=='$SOURCE_TAG']].digest | [0]" \
+                  -o tsv 2>&1 || true)
+                echo "Digest raw (show-manifests): [$DIGEST_RAW]"
+                
+                DIGEST=""
+                if [[ "$DIGEST_RAW" =~ $DIGEST_REGEX ]]; then
+                  DIGEST="$DIGEST_RAW"
+                else
+                  # Fallback to manifest show-metadata
+                  DIGEST_RAW2=$(az acr manifest show-metadata \
+                    --only-show-errors \
+                    --registry "$ACR_NAME" \
+                    --name "$REPO:$SOURCE_TAG" \
+                    --query "digest" -o tsv 2>&1 || true)
+                  echo "Digest raw (show-metadata): [$DIGEST_RAW2]"
+                  if [[ "$DIGEST_RAW2" =~ $DIGEST_REGEX ]]; then
+                    DIGEST="$DIGEST_RAW2"
+                  fi
+                fi
+                
+                if [ -n "$DIGEST" ]; then
+                  echo "Found digest: $DIGEST"
+                  
+                  # Find the build tag (YYYYMMDD.BuildId format) for this digest
+                  TAGS_RAW=$(az acr manifest show-metadata \
+                    --only-show-errors \
+                    --registry "$ACR_NAME" \
+                    --name "$REPO@$DIGEST" \
+                    --query "tags" -o tsv 2>&1 || true)
+                  echo "Tags raw: [$TAGS_RAW]"
+                  BUILD_TAG=$(printf '%s\n' "$TAGS_RAW" | tr '\t' '\n' | grep -E '^[0-9]{8}\.[0-9]+$' | head -1 || echo "")
+                  
+                  if [ -n "$BUILD_TAG" ]; then
+                    DEPLOY_TAG="$BUILD_TAG"
+                    echo "✓ Resolved build tag: $DEPLOY_TAG"
+                  else
+                    DEPLOY_TAG="$SOURCE_TAG"
+                    echo "Using source tag directly: $DEPLOY_TAG"
+                  fi
+                else
+                  DEPLOY_TAG="$SOURCE_TAG"
+                  echo "Using source tag directly: $DEPLOY_TAG"
+                fi
+                
+                echo "##vso[task.setvariable variable=DEPLOY_TAG;isOutput=true]$DEPLOY_TAG"
+                
+                echo ""
+                echo "##[section]Resolution Summary"
+                echo "Deploy Tag: $DEPLOY_TAG"
+                echo "Full Image: ${{ parameters.acrLoginServer }}/$REPO:$DEPLOY_TAG"

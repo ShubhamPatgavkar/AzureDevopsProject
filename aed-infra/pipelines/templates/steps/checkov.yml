@@ -1,0 +1,55 @@
+parameters:
+  - name: targetDirectory
+    type: string
+    default: '.'
+  - name: softFail
+    type: boolean
+    default: true
+  - name: checkovVersion
+    type: string
+    default: '3.2.255'
+
+steps:
+  - checkout: self
+
+  - ${{ if eq(parameters.softFail, true) }}:
+    - script: |
+        docker run --rm \
+          -v $(Build.SourcesDirectory):/tf \
+          -v $(Build.ArtifactStagingDirectory):/output \
+          bridgecrew/checkov:${{ parameters.checkovVersion }} \
+          -d /tf/${{ parameters.targetDirectory }} \
+          --framework terraform \
+          --compact \
+          --soft-fail \
+          -o junitxml --output-file-path /output
+      displayName: 'Execute Checkov Static Security Scan'
+      continueOnError: true
+
+  - ${{ if eq(parameters.softFail, false) }}:
+    - script: |
+        docker run --rm \
+          -v $(Build.SourcesDirectory):/tf \
+          -v $(Build.ArtifactStagingDirectory):/output \
+          bridgecrew/checkov:${{ parameters.checkovVersion }} \
+          -d /tf/${{ parameters.targetDirectory }} \
+          --framework terraform \
+          --compact \
+          -o junitxml --output-file-path /output
+      displayName: 'Execute Checkov Static Security Scan'
+      continueOnError: false
+
+  - task: PublishTestResults@2
+    displayName: 'Publish Checkov Scan Results to Pipeline UI'
+    inputs:
+      testResultsFormat: 'JUnit'
+      testResultsFiles: 'results_junitxml.xml'
+      searchFolder: '$(Build.ArtifactStagingDirectory)'
+      testRunTitle: 'Checkov Static Code Analysis'
+    condition: succeededOrFailed()
+
+  - publish: $(Build.ArtifactStagingDirectory)/results_junitxml.xml
+    artifact: checkov-report
+    displayName: 'Publish Checkov Artifact'
+    condition: succeededOrFailed()
+

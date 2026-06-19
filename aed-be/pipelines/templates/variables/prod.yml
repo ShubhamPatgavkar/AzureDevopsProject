@@ -1,0 +1,22 @@
+# Backend Production Variables
+
+variables:
+  - name: environment
+    value: prod
+
+  - name: helmChartPath
+    value: helm/backend
+
+  - name: namespace
+    value: backend
+
+  - name: releaseName
+    value: aed-backend
+
+  # Environment Tags
+  - name: sourceEnvironmentTag
+    value: qa-latest
+
+  - name: environmentTag
+    value: prod-latest
+    

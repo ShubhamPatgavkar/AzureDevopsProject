@@ -1,0 +1,19 @@
+# Frontend QA Variables
+
+variables:
+  - name: environment
+    value: qa
+
+  # Web App Deployment
+  - name: webAppName
+    value: app-aedp-frontend-qa-001          # ← UPDATE THIS
+
+  - name: resourceGroupName
+    value: rg-aedp-qa-001        # ← UPDATE THIS
+
+  # Environment Tags
+  - name: sourceEnvironmentTag
+    value: dev-latest
+
+  - name: environmentTag
+    value: qa-latest

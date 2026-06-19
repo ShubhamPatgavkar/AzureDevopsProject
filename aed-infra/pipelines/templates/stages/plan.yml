@@ -1,0 +1,39 @@
+parameters:
+  - name: workingDirectory
+    type: string
+  - name: terraformVersion
+    type: string
+    default: '1.9.5'
+  - name: dependsOn
+    type: object
+    default: ['SecurityScan']
+
+stages:
+  - stage: Plan
+    displayName: '3. Plan'
+    dependsOn: ${{ parameters.dependsOn }}
+
+    jobs:
+      - job: TerraformPlan
+        displayName: 'Generate Execution Plan'
+        steps:
+          - template: ../steps/terraform-init.yml
+            parameters:
+              workingDirectory: ${{ parameters.workingDirectory }}
+              terraformVersion: ${{ parameters.terraformVersion }}
+
+          - template: ../steps/terraform-plan.yml
+            parameters:
+              workingDirectory: ${{ parameters.workingDirectory }}
+
+          - script: |
+              echo "##[section]Plan Summary"
+              terraform -chdir=${{ parameters.workingDirectory }} show -no-color tfplan
+            displayName: 'Show Plan Summary'
+            env:
+              ARM_CLIENT_ID: $(client-id)
+              ARM_CLIENT_SECRET: $(client-secret)
+              ARM_SUBSCRIPTION_ID: $(subs-id)
+              ARM_TENANT_ID: $(tenant-id)
+              TF_IN_AUTOMATION: true
+              

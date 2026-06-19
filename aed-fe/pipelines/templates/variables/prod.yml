@@ -1,0 +1,21 @@
+# Frontend Production Variables
+
+variables:
+  - name: environment
+    value: prod
+
+  - name: helmChartPath
+    value: helm/frontend
+
+  - name: namespace
+    value: frontend
+
+  - name: releaseName
+    value: aed-frontend
+
+  # Environment Tags
+  - name: sourceEnvironmentTag
+    value: qa-latest
+
+  - name: environmentTag
+    value: prod-latest

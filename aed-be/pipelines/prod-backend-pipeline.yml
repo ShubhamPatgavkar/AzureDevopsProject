@@ -1,0 +1,49 @@
+stages:
+  - stage: DeployProd
+    displayName: 'Deploy to PROD'
+    dependsOn: PushACR
+    condition: and(eq(variables['Build.SourceBranch'], 'refs/heads/prod'), in(dependencies.PushACR.result, 'Succeeded', 'Skipped'))
+    jobs:
+      - template: /pipelines/templates/jobs/resolve-image-tag-job.yml
+        parameters:
+          jobName: ResolveImageTag
+          displayName: '1. Resolve Image Tag'
+          imageRepository: $(imageRepository)
+          acrName: $(acrName)
+          acrLoginServer: $(acrLoginServer)
+          sourceTag: $(sourceEnvironmentTag)
+          serviceConnection: $(serviceConnection)
+
+      - template: /pipelines/templates/jobs/promote-image-job.yml
+        parameters:
+          jobName: PromoteImage
+          displayName: '2. Promote to PROD tag'
+          dependsOn: ResolveImageTag
+          resolveJobName: ResolveImageTag
+          imageRepository: $(imageRepository)
+          acrName: $(acrName)
+          acrLoginServer: $(acrLoginServer)
+          targetTag: $(environmentTag)
+          serviceConnection: $(serviceConnection)
+
+      - template: /pipelines/templates/jobs/deploy-helm-job.yml
+        parameters:
+          jobName: DeployToAKS
+          displayName: '3. Deploy to PROD (AKS)'
+          dependsOn:
+            - ResolveImageTag
+            - PromoteImage
+          resolveJobName: ResolveImageTag
+          helmChartPath: $(helmChartPath)
+          namespace: $(namespace)
+          releaseName: $(releaseName)
+          acrLoginServer: $(acrLoginServer)
+          imageRepository: $(imageRepository)
+          aksClusterName: $(AKS_CLUSTER_NAME)
+          aksResourceGroup: $(AKS_RESOURCE_GROUP)
+          serviceConnection: $(serviceConnection)
+          environmentName: prod
+          backendClientId: $(BACKEND_WORKLOAD_IDENTITY_CLIENT_ID)
+          sqlServerFqdn: $(SQL_SERVER_FQDN)
+          sqlDatabaseName: $(SQL_DATABASE_NAME)
+          keyVaultUrl: $(KEY_VAULT_URL)

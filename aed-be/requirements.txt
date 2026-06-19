@@ -1,0 +1,23 @@
+# Web Framework
+Flask==2.3.3
+Werkzeug==2.3.7
+flask-cors==4.0.1
+
+# Environment & Configuration
+python-dotenv==1.0.1
+
+# Database
+pyodbc==5.0.1
+
+# Web Server
+gunicorn==21.2.0
+
+# Azure SDK
+azure-identity==1.17.1
+azure-keyvault-secrets==4.8.0
+
+# Application Insights & Monitoring
+opencensus==0.11.4
+opencensus-ext-azure==1.1.15
+opencensus-ext-flask==0.8.2
+opencensus-ext-logging==0.1.1

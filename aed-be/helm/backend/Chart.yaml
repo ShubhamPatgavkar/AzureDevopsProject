@@ -1,0 +1,15 @@
+apiVersion: v2
+name: aed-backend
+description: Helm chart for AED Backend API - Flask-based REST API with Azure SQL Database
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - aed
+  - backend
+  - flask
+  - api
+  - azure
+maintainers:
+  - name: DevOps Team
+    email: shuhbamparsharam_patgavkar@epam.com

@@ -1,0 +1,19 @@
+parameters:
+  workingDirectory: ''
+
+steps:
+  - script: terraform -chdir=${{ parameters.workingDirectory }} plan -input=false -no-color -lock-timeout=5m -out=tfplan
+    displayName: 'Terraform Plan'
+    env:
+      ARM_CLIENT_ID: $(client-id)
+      ARM_CLIENT_SECRET: $(client-secret)
+      ARM_SUBSCRIPTION_ID: $(subs-id)
+      ARM_TENANT_ID: $(tenant-id)
+      TF_IN_AUTOMATION: true
+      TF_VAR_ado_wif_client_id: $(ado-wif-client-id)
+      TF_VAR_ado_wif_principal_id: $(ado-wif-principal-id)
+      TF_VAR_pipeline_spn_object_id: $(ado-wif-principal-id)
+
+  - publish: ${{ parameters.workingDirectory }}/tfplan
+    artifact: tfplan
+    displayName: 'Publish Terraform Plan Artifact'

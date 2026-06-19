@@ -1,0 +1,84 @@
+parameters:
+  - name: imageName
+    type: string
+  - name: imageRepository
+    type: string
+  - name: acrName
+    type: string
+  - name: acrLoginServer
+    type: string
+  - name: environmentTag
+    type: string
+    default: 'dev-latest'
+  - name: serviceConnection
+    type: string
+  - name: runCondition
+    type: string
+    default: 'true'
+
+stages:
+  - stage: PushACR
+    displayName: '4. Push to ACR'
+    dependsOn: SecurityScan
+    condition: and(succeeded(), ${{ parameters.runCondition }})
+    jobs:
+      - job: PushToACR
+        displayName: Tag and Push to ACR
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: DownloadPipelineArtifact@2
+            displayName: Download Image Artifact
+            inputs:
+              artifact: docker-image
+              path: $(Pipeline.Workspace)/image
+          - task: DownloadPipelineArtifact@2
+            displayName: Download Image Tag
+            inputs:
+              artifact: image-tag
+              path: $(Pipeline.Workspace)/tag
+          - script: |
+              IMAGE_TAG=$(cat $(Pipeline.Workspace)/tag/image-tag.txt)
+              echo "##vso[task.setvariable variable=IMAGE_TAG]$IMAGE_TAG"
+              echo "Image tag to push: $IMAGE_TAG"
+            displayName: 'Read Image Tag'
+          - script: docker load -i $(Pipeline.Workspace)/image/image.tar
+            displayName: 'Load Docker Image'
+          - task: AzureCLI@2
+            displayName: 'Login to ACR and Push'
+            inputs:
+              azureSubscription: ${{ parameters.serviceConnection }}
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -e
+                
+                echo "##[section]Logging into ACR: ${{ parameters.acrName }}"
+                az acr login --name ${{ parameters.acrName }}
+                
+                echo ""
+                echo "##[section]Tagging Image"
+                docker tag ${{ parameters.imageName }}:$(IMAGE_TAG) \
+                  ${{ parameters.acrLoginServer }}/${{ parameters.imageRepository }}:$(IMAGE_TAG)
+                
+                docker tag ${{ parameters.imageName }}:$(IMAGE_TAG) \
+                  ${{ parameters.acrLoginServer }}/${{ parameters.imageRepository }}:${{ parameters.environmentTag }}
+                
+                echo ""
+                echo "##[section]Pushing to ACR"
+                docker push ${{ parameters.acrLoginServer }}/${{ parameters.imageRepository }}:$(IMAGE_TAG)
+                docker push ${{ parameters.acrLoginServer }}/${{ parameters.imageRepository }}:${{ parameters.environmentTag }}
+                
+                echo ""
+                echo "##[section]Push Summary"
+                echo "✓ Pushed: ${{ parameters.acrLoginServer }}/${{ parameters.imageRepository }}:$(IMAGE_TAG)"
+                echo "✓ Pushed: ${{ parameters.acrLoginServer }}/${{ parameters.imageRepository }}:${{ parameters.environmentTag }}"
+                
+                echo ""
+                echo "##[section]Recent Tags"
+                az acr repository show-tags \
+                  --name ${{ parameters.acrName }} \
+                  --repository ${{ parameters.imageRepository }} \
+                  --orderby time_desc \
+                  --top 10 \
+                  --output table

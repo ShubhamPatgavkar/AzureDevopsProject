@@ -1,0 +1,72 @@
+parameters:
+  - name: dependsOn
+    type: object
+    default: []
+  - name: runCondition
+    type: string
+    default: 'true'
+  - name: stageName
+    type: string
+    default: 'Build'
+  - name: imageName
+    type: string
+  - name: dockerfilePath
+    type: string
+
+stages:
+  - stage: ${{ parameters.stageName }}
+    displayName: '2. Build Docker Image'
+    dependsOn: ${{ parameters.dependsOn }}
+    condition: ${{ parameters.runCondition }}
+    jobs:
+      - job: BuildImage
+        displayName: Build Docker Image with Timestamp Tag
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - checkout: self
+
+          - script: |
+              SHORT_SHA=$(echo "$(Build.SourceVersion)" | cut -c1-7)
+              DATE_TAG=$(date +%Y%m%d).$(Build.BuildId)-${SHORT_SHA}
+              echo "##vso[task.setvariable variable=FINAL_TAG;isOutput=true]$DATE_TAG"
+              echo "##[section]Generated Image Tag: $DATE_TAG"
+            displayName: 'Generate Image Tag'
+            name: generateTag
+
+            ##IMAGE_TAG=$(FINAL_TAG) shud work since both are in the same job, but to be safe we will read the variable again in the next step.
+
+          - script: |
+          
+              IMAGE_TAG=$(generateTag.FINAL_TAG) 
+              echo "Building image with tag: $IMAGE_TAG"
+              docker build \
+                --build-arg BUILD_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ") \
+                --build-arg GIT_COMMIT=$(Build.SourceVersion) \
+                --build-arg BUILD_ID=$(Build.BuildId) \
+                -t ${{ parameters.imageName }}:$IMAGE_TAG \
+                -f ${{ parameters.dockerfilePath }} \
+                .
+              echo "✓ Built: ${{ parameters.imageName }}:$IMAGE_TAG"
+            displayName: 'Build Docker Image'
+
+          - script: |
+              IMAGE_TAG=$(generateTag.FINAL_TAG)
+              docker save ${{ parameters.imageName }}:$IMAGE_TAG \
+                -o $(Build.ArtifactStagingDirectory)/image.tar
+              echo "$IMAGE_TAG" > $(Build.ArtifactStagingDirectory)/image-tag.txt
+            displayName: 'Export Image to Tar'
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish Image Artifact
+            inputs:
+              targetPath: $(Build.ArtifactStagingDirectory)/image.tar
+              artifact: docker-image
+              publishLocation: pipeline
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish Image Tag
+            inputs:
+              targetPath: $(Build.ArtifactStagingDirectory)/image-tag.txt
+              artifact: image-tag
+              publishLocation: pipeline

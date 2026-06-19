@@ -1,0 +1,124 @@
+replicaCount: 2
+
+image:
+  repository: acrsharedinc001.azurecr.io/aed-frontend
+  pullPolicy: Always
+  tag: "v1"
+
+imagePullSecrets:
+  - name: acr-secret
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: "aed-frontend-sa"
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 3000
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+# Backend API configuration
+backend:
+  apiUrl: "http://aed-backend.backend.svc.cluster.local:80"
+
+env: []
+
+
+# Ingress configuration (public access)
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations:
+    # cert-manager.io/cluster-issuer: "letsencrypt-prod"  # Disabled - cert-manager not installed
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"  # Allow HTTP for testing
+  hosts:
+    - host: ""
+      paths:
+        - path: /
+          pathType: Prefix
+  # TLS disabled for testing - uncomment when cert-manager is installed
+  # tls:
+  #   - secretName: aed-frontend-tls
+  #     hosts:
+  #       - aed-app.com
+
+# Network Policy configuration
+networkPolicy:
+  enabled: true
+  policyTypes:
+    - Ingress
+    - Egress
+  allowFromIngress: true
+
+# Security Context
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: false
+
+# Probes configuration
+livenessProbe:
+  httpGet:
+    path: /
+    port: http
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /
+    port: http
+  initialDelaySeconds: 10
+  periodSeconds: 5
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+# Node selector
+nodeSelector: {}
+
+# Tolerations
+tolerations: []
+
+# Affinity rules
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - aed-frontend
+          topologyKey: kubernetes.io/hostname
+
+
+

@@ -1,0 +1,38 @@
+parameters:
+  - name: workingDirectory
+    type: string
+  - name: terraformVersion
+    type: string
+    default: '1.9.5'
+  - name: environment
+    type: string
+  - name: dependsOn
+    type: object
+    default: ['Plan']
+  - name: condition
+    type: string
+    default: "and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))"
+
+stages:
+  - stage: Apply
+    displayName: '4. Apply'
+    dependsOn: ${{ parameters.dependsOn }}
+    condition: ${{ parameters.condition }}
+
+    jobs:
+      - deployment: TerraformApply
+        displayName: 'Apply Infrastructure Changes'
+        environment: ${{ parameters.environment }}
+
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - template: ../steps/terraform-init.yml
+                  parameters:
+                    workingDirectory: ${{ parameters.workingDirectory }}
+                    terraformVersion: ${{ parameters.terraformVersion }}
+
+                - template: ../steps/terraform-apply.yml
+                  parameters:
+                    workingDirectory: ${{ parameters.workingDirectory }}

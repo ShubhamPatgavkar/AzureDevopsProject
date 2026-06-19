@@ -1,0 +1,8 @@
+parameters:
+  workingDirectory: ''
+
+steps:
+  - script: terraform -chdir=${{ parameters.workingDirectory }} validate -no-color
+    displayName: 'Terraform Validate'
+    env:
+      TF_IN_AUTOMATION: true

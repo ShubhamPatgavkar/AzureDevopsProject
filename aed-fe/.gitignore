@@ -1,0 +1,38 @@
+# Python virtual environment
+.venv
+
+# Environment variables
+.env
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Distribution / packaging
+dist/
+build/
+*.egg-info/
+
+# Python virtual environment
+.venv
+
+# Environment variables
+.env
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Distribution / packaging
+dist/
+build/
+*.egg-info/
+
+
+helm/frontend/templates/NOTES.txt
+helm/DEPLOY.md
+helm/ARCHITECTURE.md

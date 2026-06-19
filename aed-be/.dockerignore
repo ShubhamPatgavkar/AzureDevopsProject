@@ -1,0 +1,71 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+*.egg
+dist/
+build/
+.eggs/
+*.whl
+
+# Virtual environments
+.venv/
+venv/
+env/
+.env
+.env.*
+
+# Dev / IDE
+.git/
+.gitignore
+.gitattributes
+.vscode/
+.idea/
+*.md
+LICENSE
+CHANGELOG*
+CONTRIBUTING*
+
+# Test artefacts
+tests/
+test_*.py
+*_test.py
+.pytest_cache/
+htmlcov/
+.coverage
+coverage.xml
+tox.ini
+pytest.ini
+mypy.ini
+
+# Docker
+Dockerfile
+docker-compose*.yml
+.dockerignore
+
+# Documentation
+docs/
+*.rst
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# CI/CD
+.github/
+.gitlab-ci.yml
+Jenkinsfile
+.circleci/
+
+# Misc
+*.log
+*.swp
+*.swo
+*~
+node_modules/
+helm/
+pipelines/
+tests/

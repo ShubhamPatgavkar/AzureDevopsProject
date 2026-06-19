@@ -1,0 +1,227 @@
+trigger: none
+pr: none
+
+pool:
+  vmImage: ubuntu-latest
+
+parameters:
+  - name: environment
+    type: string
+    displayName: '⚠️ Target Environment'
+    default: dev
+    values:
+      - dev
+      - qa
+      - prod
+
+  - name: confirmEnvironment
+    type: string
+    displayName: 'Type the environment name EXACTLY (e.g., "dev")'
+    default: ''
+
+  - name: confirmDestroy
+    type: string
+    displayName: 'Type "DESTROY" in capital letters to confirm'
+    default: ''
+
+  - name: reason
+    type: string
+    displayName: 'Reason for destruction (required for audit)'
+    default: ''
+
+  - name: dryRun
+    type: boolean
+    displayName: 'Dry Run (plan only, do NOT destroy)'
+    default: true
+
+  - name: backupState
+    type: boolean
+    displayName: 'Backup state before destroy'
+    default: true
+
+variables:
+  - group: spn-credentials
+  - ${{ if eq(parameters.environment, 'dev') }}:
+    - template: templates/variables/dev.yml
+  - ${{ if eq(parameters.environment, 'qa') }}:
+    - template: templates/variables/qa.yml
+  - ${{ if eq(parameters.environment, 'prod') }}:
+    - template: templates/variables/prod.yml
+
+stages:
+  # ==========================================================================
+  # STAGE 1: Validate inputs
+  # ==========================================================================
+  - stage: Validation
+    displayName: '1. 🛡️ Validate Destroy Request'
+    jobs:
+      - job: ValidateInputs
+        displayName: 'Check confirmations'
+        steps:
+          - checkout: none
+          - task: Bash@3
+            displayName: 'Verify all confirmations'
+            inputs:
+              targetType: inline
+              script: |
+                echo "============================================="
+                echo "🔥 DESTROY REQUEST"
+                echo "============================================="
+                echo "Environment      : ${{ parameters.environment }}"
+                echo "Requested by     : $(Build.RequestedFor)"
+                echo "Email            : $(Build.RequestedForEmail)"
+                echo "Reason           : ${{ parameters.reason }}"
+                echo "Dry Run          : ${{ parameters.dryRun }}"
+                echo "Backup State     : ${{ parameters.backupState }}"
+                echo "============================================="
+
+                FAIL=0
+
+                if [ -z "${{ parameters.reason }}" ]; then
+                  echo "##[error]❌ Reason is required for audit log"
+                  FAIL=1
+                fi
+
+                if [ "${{ parameters.confirmEnvironment }}" != "${{ parameters.environment }}" ]; then
+                  echo "##[error]❌ Environment confirmation mismatch"
+                  echo "##[error]   Expected: ${{ parameters.environment }}"
+                  echo "##[error]   Got     : ${{ parameters.confirmEnvironment }}"
+                  FAIL=1
+                fi
+
+                if [ "${{ parameters.confirmDestroy }}" != "DESTROY" ]; then
+                  echo "##[error]❌ You must type 'DESTROY' in capital letters"
+                  FAIL=1
+                fi
+
+                if [ $FAIL -eq 1 ]; then
+                  echo "##[error]Validation failed. Pipeline will not proceed."
+                  exit 1
+                fi
+
+                echo "✅ All confirmations passed"
+
+  # ==========================================================================
+  # STAGE 2: Backup state file
+  # ==========================================================================
+  - stage: BackupState
+    displayName: '2. 💾 Backup Terraform State'
+    dependsOn: Validation
+    condition: and(succeeded(), eq('${{ parameters.backupState }}', true))
+    jobs:
+      - job: Backup
+        displayName: 'Backup state to tfstate-backups'
+        steps:
+          - checkout: none
+          - template: templates/steps/backup-state.yml
+            parameters:
+              environment: ${{ parameters.environment }}
+
+  # ==========================================================================
+  # STAGE 3: Generate destroy plan
+  # ==========================================================================
+  - stage: PlanDestroy
+    displayName: '3. 📋 Plan Destroy - ${{ parameters.environment }}'
+    dependsOn: BackupState
+    condition: in(dependencies.BackupState.result, 'Succeeded', 'Skipped')
+    jobs:
+      - job: TerraformPlanDestroy
+        displayName: 'Generate Destroy Plan'
+        steps:
+          - script: |
+              echo "##[warning]⚠️ Planning destruction of: ${{ parameters.environment }}"
+            displayName: 'Warning'
+
+          - template: templates/steps/terraform-init.yml
+            parameters:
+              workingDirectory: $(workingDirectory)
+              terraformVersion: $(terraformVersion)
+
+          - script: terraform -chdir=$(workingDirectory) plan -destroy -input=false -no-color -out=tfplan-destroy
+            displayName: 'Terraform Plan Destroy'
+            env:
+              ARM_CLIENT_ID: $(client-id)
+              ARM_CLIENT_SECRET: $(client-secret)
+              ARM_SUBSCRIPTION_ID: $(subs-id)
+              ARM_TENANT_ID: $(tenant-id)
+              TF_VAR_ado_wif_client_id: $(ado-wif-client-id)
+              TF_VAR_ado_wif_principal_id: $(ado-wif-principal-id)
+              TF_VAR_pipeline_spn_object_id: $(ado-wif-principal-id)
+
+          - script: |
+              terraform -chdir=$(workingDirectory) show -no-color tfplan-destroy > $(workingDirectory)/destroy-plan.txt
+              echo "============================================="
+              echo "RESOURCES TO BE DESTROYED:"
+              echo "============================================="
+              grep -E "# .* will be destroyed" $(workingDirectory)/destroy-plan.txt || echo "No resources to destroy"
+              echo "============================================="
+              cat $(workingDirectory)/destroy-plan.txt
+            displayName: 'Show Destroy Plan'
+            env:
+              ARM_CLIENT_ID: $(client-id)
+              ARM_CLIENT_SECRET: $(client-secret)
+              ARM_SUBSCRIPTION_ID: $(subs-id)
+              ARM_TENANT_ID: $(tenant-id)
+              TF_VAR_ado_wif_client_id: $(ado-wif-client-id)
+              TF_VAR_ado_wif_principal_id: $(ado-wif-principal-id)
+              TF_VAR_pipeline_spn_object_id: $(ado-wif-principal-id)
+
+          - publish: $(workingDirectory)/tfplan-destroy
+            artifact: tfplan-destroy-${{ parameters.environment }}
+            displayName: 'Publish destroy plan'
+
+          - publish: $(workingDirectory)/destroy-plan.txt
+            artifact: destroy-plan-readable-${{ parameters.environment }}
+            displayName: 'Publish readable plan'
+
+  # ==========================================================================
+  # STAGE 4: Execute destroy (skipped on dry-run)
+  # ==========================================================================
+  - stage: ExecuteDestroy
+    displayName: '4. 🔥 Execute Destroy - ${{ parameters.environment }}'
+    dependsOn: PlanDestroy
+    condition: and(succeeded(), eq('${{ parameters.dryRun }}', false))
+    jobs:
+      - deployment: TerraformDestroy
+        displayName: 'Destroy ${{ parameters.environment }}'
+        environment: destroy-${{ parameters.environment }}
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - template: templates/steps/terraform-init.yml
+                  parameters:
+                    workingDirectory: $(workingDirectory)
+                    terraformVersion: $(terraformVersion)
+
+                - download: current
+                  artifact: tfplan-destroy-${{ parameters.environment }}
+
+                - script: |
+                    cp $(Pipeline.Workspace)/tfplan-destroy-${{ parameters.environment }}/tfplan-destroy $(workingDirectory)/tfplan-destroy
+                  displayName: 'Copy plan file'
+
+                - template: templates/steps/terraform-destroy.yml
+                  parameters:
+                    workingDirectory: $(workingDirectory)
+
+  # ==========================================================================
+  # STAGE 5: Dry-run summary (only if dry-run)
+  # ==========================================================================
+  - stage: DryRunSummary
+    displayName: '5. ℹ️ Dry Run Complete'
+    dependsOn: PlanDestroy
+    condition: and(succeeded(), eq('${{ parameters.dryRun }}', true))
+    jobs:
+      - job: Summary
+        steps:
+          - checkout: none
+          - script: |
+              echo "============================================="
+              echo "✅ DRY RUN COMPLETED SUCCESSFULLY"
+              echo "============================================="
+              echo "No resources were destroyed."
+              echo "Review the destroy plan artifact to see what WOULD have been destroyed."
+              echo "To actually destroy, re-run this pipeline with 'Dry Run' UNCHECKED."
+              echo "============================================="
+            displayName: 'Dry run summary'

@@ -1,0 +1,120 @@
+parameters:
+  - name: jobName
+    type: string
+    default: ResolveTag
+  - name: displayName
+    type: string
+    default: 'Resolve image tag'
+  - name: dependsOn
+    type: object
+    default: []
+  - name: imageRepository
+    type: string
+  - name: acrName
+    type: string
+  - name: sourceTag
+    type: string
+    default: ''
+  - name: sourceEnvironmentTag
+    type: string
+    default: ''
+  - name: serviceConnection
+    type: string
+    default: ''
+
+jobs:
+  - job: ${{ parameters.jobName }}
+    displayName: ${{ parameters.displayName }}
+    dependsOn: ${{ parameters.dependsOn }}
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - checkout: none
+
+      - task: AzureCLI@2
+        name: resolveTag
+        displayName: 'Find build-style tag behind ${{ parameters.sourceTag }}'
+        inputs:
+          azureSubscription: ${{ parameters.serviceConnection }}
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -e
+
+            echo "##[section]Resolving '${{ parameters.sourceTag }}' to immutable build tag"
+            echo "Repository  : ${{ parameters.imageRepository }}"
+            echo "Source tag  : ${{ parameters.sourceTag }}"
+
+            echo "##[section]Current Azure account"
+            az account show -o table
+
+            echo "##[section]Recent tags in repository"
+            az acr repository show-tags \
+              --name ${{ parameters.acrName }} \
+              --repository ${{ parameters.imageRepository }} \
+              --orderby time_desc \
+              --top 20 -o table || true
+
+            DIGEST_REGEX='^sha256:[0-9a-f]{64}$'
+
+            set +e
+            REPOSITORY_OUTPUT=$(az acr repository show \
+              --name ${{ parameters.acrName }} \
+              --image ${{ parameters.imageRepository }}:${{ parameters.sourceTag }} \
+              --query "digest" \
+              --output tsv \
+              --only-show-errors 2>&1)
+            REPOSITORY_RC=$?
+            set -e
+
+            echo "##[section]az acr repository show output"
+            echo "$REPOSITORY_OUTPUT"
+
+            DIGEST=""
+            if [ $REPOSITORY_RC -eq 0 ] && printf '%s\n' "$REPOSITORY_OUTPUT" | grep -Eq "$DIGEST_REGEX"; then
+              DIGEST=$(printf '%s\n' "$REPOSITORY_OUTPUT" | grep -E "$DIGEST_REGEX" | head -n1)
+            else
+              echo "##[section]Falling back to az acr manifest show"
+              set +e
+              MANIFEST_OUTPUT=$(az acr manifest show \
+                --registry ${{ parameters.acrName }} \
+                --name ${{ parameters.imageRepository }}:${{ parameters.sourceTag }} \
+                --query "digest" \
+                --output tsv \
+                --only-show-errors 2>&1)
+              MANIFEST_RC=$?
+              set -e
+
+              echo "##[section]az acr manifest show output"
+              echo "$MANIFEST_OUTPUT"
+
+              if [ $MANIFEST_RC -eq 0 ] && printf '%s\n' "$MANIFEST_OUTPUT" | grep -Eq "$DIGEST_REGEX"; then
+                DIGEST=$(printf '%s\n' "$MANIFEST_OUTPUT" | grep -E "$DIGEST_REGEX" | head -n1)
+              fi
+            fi
+
+            if [ -z "$DIGEST" ]; then
+              echo "##[error]Could not resolve digest for ${{ parameters.sourceTag }}"
+              exit 1
+            fi
+            echo "Digest: $DIGEST"
+
+            DEPLOY_TAG=$(az acr repository show-manifests \
+              --name ${{ parameters.acrName }} \
+              --repository ${{ parameters.imageRepository }} \
+              --query "[?digest=='$DIGEST'].tags[]" -o tsv \
+              | grep -E '^[0-9]{8}\.[0-9]+-[a-f0-9]+$' \
+              | head -n1)
+
+            if [ -z "$DEPLOY_TAG" ]; then
+              echo "##[error]No build-style tag (YYYYMMDD.BuildId-sha) found for digest $DIGEST"
+              echo "##[error]Tags available on this digest:"
+              az acr repository show-manifests \
+                --name ${{ parameters.acrName }} \
+                --repository ${{ parameters.imageRepository }} \
+                --query "[?digest=='$DIGEST'].tags[]" -o tsv
+              exit 1
+            fi
+
+            echo "##[section]Resolved: $DEPLOY_TAG"
+            echo "##vso[task.setvariable variable=DEPLOY_TAG;isOutput=true]$DEPLOY_TAG"

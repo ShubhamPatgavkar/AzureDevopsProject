@@ -1,0 +1,43 @@
+stages:
+  - stage: DeployQA
+    displayName: 'Deploy to QA'
+    dependsOn: PushACR
+    condition: and(eq(variables['Build.SourceBranch'], 'refs/heads/qa'), in(dependencies.PushACR.result, 'Succeeded', 'Skipped'))
+    jobs:
+      - template: /pipelines/templates/jobs/resolve-image-tag-job.yml
+        parameters:
+          jobName: ResolveImageTag
+          displayName: '1. Resolve Image Tag'
+          imageRepository: $(imageRepository)
+          acrName: $(acrName)
+          acrLoginServer: $(acrLoginServer)
+          sourceTag: $(sourceEnvironmentTag)
+          serviceConnection: $(serviceConnection)
+
+      - template: /pipelines/templates/jobs/promote-image-job.yml
+        parameters:
+          jobName: PromoteImage
+          displayName: '2. Promote to QA tag'
+          dependsOn: ResolveImageTag
+          resolveJobName: ResolveImageTag
+          imageRepository: $(imageRepository)
+          acrName: $(acrName)
+          acrLoginServer: $(acrLoginServer)
+          targetTag: $(environmentTag)
+          serviceConnection: $(serviceConnection)
+
+      - template: /pipelines/templates/jobs/deploy-webapp-job.yml
+        parameters:
+          jobName: DeployToQAWebApp
+          displayName: '3. Deploy to QA'
+          dependsOn:
+            - ResolveImageTag
+            - PromoteImage
+          resolveJobName: ResolveImageTag
+          imageRepository: $(imageRepository)
+          acrLoginServer: $(acrLoginServer)
+          webAppName: $(webAppName)
+          resourceGroupName: $(resourceGroupName)
+          environmentName: qa
+          serviceConnection: $(serviceConnection)
+          useResolvedTag: true

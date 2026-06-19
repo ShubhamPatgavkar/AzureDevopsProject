@@ -1,0 +1,20 @@
+parameters:
+  workingDirectory: ''
+  terraformVersion: ''
+
+steps:
+  - checkout: self
+
+  - task: TerraformInstaller@1
+    displayName: 'Install Terraform'
+    inputs:
+      terraformVersion: ${{ parameters.terraformVersion }}
+
+  - script: terraform -chdir=${{ parameters.workingDirectory }} init -input=false -no-color -lock-timeout=5m
+    displayName: 'Terraform Init'
+    env:
+      ARM_CLIENT_ID: $(client-id)
+      ARM_CLIENT_SECRET: $(client-secret)
+      ARM_SUBSCRIPTION_ID: $(subs-id)
+      ARM_TENANT_ID: $(tenant-id)
+      TF_IN_AUTOMATION: true

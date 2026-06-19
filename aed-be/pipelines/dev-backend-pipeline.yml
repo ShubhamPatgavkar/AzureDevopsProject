@@ -1,0 +1,43 @@
+stages:
+  - template: /pipelines/templates/stages/test.yml
+    parameters:
+      runCondition: in(variables['Build.SourceBranch'], 'refs/heads/dev', 'refs/heads/feature/btest')
+ 
+  - template: /pipelines/templates/stages/build-with-tag.yml
+    parameters:
+      imageName: $(imageName)
+      dockerfilePath: $(dockerfilePath)
+      runCondition: in(variables['Build.SourceBranch'], 'refs/heads/dev', 'refs/heads/feature/btest')
+ 
+  - template: /pipelines/templates/stages/security-scan.yml
+    parameters:
+      imageName: $(imageName)
+      dockerHubConnection: $(dockerHubConnection)
+      runCondition: in(variables['Build.SourceBranch'], 'refs/heads/dev', 'refs/heads/feature/btest')
+ 
+  - template: /pipelines/templates/stages/push-acr-dev.yml
+    parameters:
+      imageName: $(imageName)
+      imageRepository: $(imageRepository)
+      acrName: $(acrName)
+      acrLoginServer: $(acrLoginServer)
+      environmentTag: $(environmentTag)
+      serviceConnection: $(serviceConnection)
+      runCondition: in(variables['Build.SourceBranch'], 'refs/heads/dev', 'refs/heads/feature/btest')
+
+  - stage: DeployDev
+    displayName: '5. Deploy to DEV'
+    dependsOn: PushACR
+    condition: and(not(failed()), not(canceled()), in(variables['Build.SourceBranch'], 'refs/heads/dev', 'refs/heads/feature/btest'))
+    jobs:
+      - template: /pipelines/templates/jobs/deploy-webapp-job.yml
+        parameters:
+          jobName: DeployToDevWebApp
+          displayName: 'Deploy to DEV'
+          imageRepository: $(imageRepository)
+          acrLoginServer: $(acrLoginServer)
+          webAppName: $(webAppName)
+          resourceGroupName: $(resourceGroupName)
+          environmentName: dev
+          serviceConnection: $(serviceConnection)
+          useResolvedTag: false

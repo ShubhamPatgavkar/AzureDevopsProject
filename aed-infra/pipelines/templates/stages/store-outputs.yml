@@ -1,0 +1,217 @@
+parameters:
+  - name: workingDirectory
+    type: string
+  - name: terraformVersion
+    type: string
+    default: '1.9.5'
+  - name: variableGroupName
+    type: string
+  - name: dependsOn
+    type: object
+    default: ['Apply']
+  - name: condition
+    type: string
+    default: "succeeded()"
+
+stages:
+  - stage: StoreOutputs
+    displayName: '5. Store Outputs for App Pipelines'
+    dependsOn: ${{ parameters.dependsOn }}
+    condition: ${{ parameters.condition }}
+    jobs:
+      - job: ExtractAndStoreVariables
+        displayName: 'Extract Terraform Outputs & Update Variable Groups'
+        steps:
+          - checkout: self
+            persistCredentials: true
+
+          - task: TerraformInstaller@1
+            displayName: 'Install Terraform'
+            inputs:
+              terraformVersion: ${{ parameters.terraformVersion }}
+
+          - script: |
+              echo "##[section]Initializing Terraform..."
+              terraform -chdir=${{ parameters.workingDirectory }} init -input=false -no-color -lock-timeout=5m
+            displayName: 'Terraform Init'
+            env:
+              ARM_CLIENT_ID: $(client-id)
+              ARM_CLIENT_SECRET: $(client-secret)
+              ARM_SUBSCRIPTION_ID: $(subs-id)
+              ARM_TENANT_ID: $(tenant-id)
+              TF_IN_AUTOMATION: true
+
+          - script: |
+              echo "##[section]Extracting Terraform Outputs for Helm Deployments..."
+
+              AKS_CLUSTER_NAME=$(terraform -chdir=${{ parameters.workingDirectory }} output -raw aks_cluster_name)
+              AKS_RESOURCE_GROUP=$(terraform -chdir=${{ parameters.workingDirectory }} output -raw resource_group_name)
+
+              APP_INSIGHTS_CONNECTION_STRING=$(terraform -chdir=${{ parameters.workingDirectory }} output -raw app_insights_connection_string)
+
+              SQL_SERVER_FQDN=$(terraform -chdir=${{ parameters.workingDirectory }} output -raw sql_server_fqdn)
+              SQL_DATABASE_NAME=$(terraform -chdir=${{ parameters.workingDirectory }} output -raw sql_database_name)
+
+              KEY_VAULT_URL=$(terraform -chdir=${{ parameters.workingDirectory }} output -raw key_vault_url)
+             
+              # Workload Identity - Required for backend ServiceAccount annotation
+              BACKEND_CLIENT_ID=$(terraform -chdir=${{ parameters.workingDirectory }} output -raw backend_workload_identity_client_id)
+
+              # Set pipeline variables for next steps
+              echo "##vso[task.setvariable variable=APP_INSIGHTS_CONNECTION_STRING]$APP_INSIGHTS_CONNECTION_STRING"
+              echo "##vso[task.setvariable variable=AKS_CLUSTER_NAME]$AKS_CLUSTER_NAME"
+              echo "##vso[task.setvariable variable=AKS_RESOURCE_GROUP]$AKS_RESOURCE_GROUP"
+              echo "##vso[task.setvariable variable=SQL_SERVER_FQDN]$SQL_SERVER_FQDN"
+              echo "##vso[task.setvariable variable=SQL_DATABASE_NAME]$SQL_DATABASE_NAME"
+              echo "##vso[task.setvariable variable=KEY_VAULT_URL]$KEY_VAULT_URL"
+              echo "##vso[task.setvariable variable=BACKEND_CLIENT_ID]$BACKEND_CLIENT_ID"
+
+              echo "##[section]Outputs Extracted Successfully"
+              echo "AKS Cluster: $AKS_CLUSTER_NAME"
+              echo "AKS Resource Group: $AKS_RESOURCE_GROUP"
+              echo "SQL Server: $SQL_SERVER_FQDN"
+              echo "SQL Database: $SQL_DATABASE_NAME"
+              echo "Key Vault: $KEY_VAULT_URL"
+              echo "Backend Workload Identity Client ID: $BACKEND_CLIENT_ID"
+            displayName: 'Extract Terraform Outputs'
+            env:
+              ARM_CLIENT_ID: $(client-id)
+              ARM_CLIENT_SECRET: $(client-secret)
+              ARM_SUBSCRIPTION_ID: $(subs-id)
+              ARM_TENANT_ID: $(tenant-id)
+              TF_IN_AUTOMATION: true
+
+          - script: |
+              echo "##[section]Updating Variable Group: ${{ parameters.variableGroupName }}"
+
+              # Install Azure DevOps CLI extension
+              echo "Installing Azure DevOps extension..."
+              az extension add --name azure-devops --allow-preview true 2>/dev/null || true
+
+              # Set Azure DevOps defaults (using System.AccessToken for authentication)
+              echo "Configuring Azure DevOps organization and project..."
+              az devops configure --defaults \
+                organization=$(System.CollectionUri) \
+                project="$(System.TeamProject)"
+              
+              echo "Organization: $(System.CollectionUri)"
+              echo "Project: $(System.TeamProject)"
+
+              # Variable Group Name
+              VG_NAME="${{ parameters.variableGroupName }}"
+              echo "Target variable group: $VG_NAME"
+
+              # Check if variable group exists
+              echo "Checking if variable group exists..."
+              VG_ID=$(az pipelines variable-group list \
+                --query "[?name=='$VG_NAME'].id | [0]" -o tsv 2>&1)
+              
+              EXIT_CODE=$?
+              if [ $EXIT_CODE -ne 0 ]; then
+                echo "##[error]Failed to list variable groups. Check permissions."
+                echo "##[error]Error: $VG_ID"
+                echo ""
+                echo "##[section]Required Permissions Setup:"
+                echo "Go to: Project Settings → Pipelines → Library → Security"
+                echo "Add: '[Your Project] Build Service ([Organization])'"
+                echo "Role: Creator (to create) + Administrator (to manage)"
+                echo ""
+                echo "Alternative: Project Settings → Pipelines → Settings"
+                echo "Disable: 'Limit job authorization scope to current project'"
+                exit 1
+              fi
+
+              if [ -z "$VG_ID" ] || [ "$VG_ID" == "null" ]; then
+                echo "Creating variable group: $VG_NAME"
+                VG_ID=$(az pipelines variable-group create \
+                  --name "$VG_NAME" \
+                  --variables \
+                    AKS_CLUSTER_NAME="$(AKS_CLUSTER_NAME)" \
+                    AKS_RESOURCE_GROUP="$(AKS_RESOURCE_GROUP)" \
+                    SQL_SERVER_FQDN="$(SQL_SERVER_FQDN)" \
+                    SQL_DATABASE_NAME="$(SQL_DATABASE_NAME)" \
+                    KEY_VAULT_URL="$(KEY_VAULT_URL)" \
+                    BACKEND_WORKLOAD_IDENTITY_CLIENT_ID="$(BACKEND_CLIENT_ID)" \
+                    APP_INSIGHTS_CONNECTION_STRING="$(APP_INSIGHTS_CONNECTION_STRING)" \
+                  --authorize true \
+                  --query "id" -o tsv 2>&1)
+                
+                if [ $? -ne 0 ]; then
+                  echo "##[error]Failed to create variable group"
+                  echo "##[error]Error details: $VG_ID"
+                  echo ""
+                  echo "##[section]Required Permission:"
+                  echo "Project Settings → Pipelines → Library → Security"
+                  echo "Add user: 'azure-enterprise-devops-platform Build Service (CloudForgeX)'"
+                  echo "Required roles:"
+                  echo "  - Creator (to create variable groups)"
+                  echo "  - Administrator (to manage variable groups)"
+                  exit 1
+                fi
+                echo "✓ Created variable group with ID: $VG_ID"
+                
+                # Mark sensitive variables as secret
+                echo "Marking sensitive variables as secret..."
+                az pipelines variable-group variable update \
+                  --group-id $VG_ID \
+                  --name "BACKEND_WORKLOAD_IDENTITY_CLIENT_ID" \
+                  --secret true
+                az pipelines variable-group variable update \
+                  --group-id $VG_ID \
+                  --name "APP_INSIGHTS_CONNECTION_STRING" \
+                  --secret true
+                echo "✓ Sensitive variables marked as secret"
+              else
+                echo "Updating existing variable group: $VG_NAME (ID: $VG_ID)"
+
+                # Update each variable
+                declare -A VARS=(
+                  ["AKS_CLUSTER_NAME"]="$(AKS_CLUSTER_NAME)"
+                  ["AKS_RESOURCE_GROUP"]="$(AKS_RESOURCE_GROUP)"
+                  ["SQL_SERVER_FQDN"]="$(SQL_SERVER_FQDN)"
+                  ["SQL_DATABASE_NAME"]="$(SQL_DATABASE_NAME)"
+                  ["KEY_VAULT_URL"]="$(KEY_VAULT_URL)"
+                  ["BACKEND_WORKLOAD_IDENTITY_CLIENT_ID"]="$(BACKEND_CLIENT_ID)"
+                  ["APP_INSIGHTS_CONNECTION_STRING"]="$(APP_INSIGHTS_CONNECTION_STRING)"
+                )
+
+                # Define which variables should be secret
+                declare -A SECRET_VARS=(
+                  ["BACKEND_WORKLOAD_IDENTITY_CLIENT_ID"]=true
+                  ["APP_INSIGHTS_CONNECTION_STRING"]=true
+                )
+
+                for key in "${!VARS[@]}"; do
+                  SECRET_FLAG=""
+                  if [[ "${SECRET_VARS[$key]}" == "true" ]]; then
+                    SECRET_FLAG="--secret true"
+                  fi
+                  
+                  az pipelines variable-group variable update \
+                    --group-id $VG_ID \
+                    --name "$key" \
+                    --value "${VARS[$key]}" \
+                    $SECRET_FLAG 2>/dev/null || \
+                  az pipelines variable-group variable create \
+                    --group-id $VG_ID \
+                    --name "$key" \
+                    --value "${VARS[$key]}" \
+                    $SECRET_FLAG
+                done
+
+                echo "Variable group updated successfully"
+              fi
+
+              echo ""
+              echo "##[section]Variable Group Contents:"
+              az pipelines variable-group show --id $VG_ID --query "variables" -o table
+
+              echo ""
+              echo "##[section]Summary"
+              echo "✓ All Helm deployment variables stored in variable group: $VG_NAME"
+              echo "✓ Variable group is authorized for pipeline use"
+              echo ""
+              echo "App pipelines can now reference this variable group to deploy Helm charts"
+            displayName: 'Update Azure DevOps Variable Group'
+            env:
+              AZURE_DEVOPS_EXT_PAT: $(System.AccessToken)

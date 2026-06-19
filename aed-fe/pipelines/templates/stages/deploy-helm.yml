@@ -1,0 +1,192 @@
+parameters:
+  - name: dependsOn
+    type: object
+    default: []
+  - name: runCondition
+    type: string
+    default: 'true'
+  - name: stageName
+    type: string
+    default: 'DeployAKS'
+  - name: helmChartPath
+    type: string
+  - name: namespace
+    type: string
+  - name: releaseName
+    type: string
+  - name: aksClusterName
+    type: string
+  - name: aksResourceGroup
+    type: string
+  - name: environment
+    type: string
+    default: 'prod'
+  - name: resolveStageName
+    type: string
+    default: 'ResolveTag'
+  - name: serviceConnection
+    type: string
+    default: ''
+
+stages:
+  - stage: ${{ parameters.stageName }}
+    displayName: '3. Deploy to AKS with Helm'
+    dependsOn: ${{ parameters.dependsOn }}
+    condition: ${{ parameters.runCondition }}
+
+    variables:
+      deployEnvironment: ${{ parameters.environment }}
+    jobs:
+      - deployment: DeployFrontend
+        displayName: Deploy Frontend to AKS
+        environment: $(deployEnvironment)
+        pool:
+          vmImage: ubuntu-latest
+
+        variables:
+          DEPLOY_TAG: $[stageDependencies.${{ parameters.resolveStageName }}.ResolveImageTag.outputs['resolveTag.DEPLOY_TAG']]
+
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - script: |
+                    if [ -z "$(DEPLOY_TAG)" ]; then
+                      echo "##[error]DEPLOY_TAG is empty!"
+                      exit 1
+                    fi
+                    echo "##[section]Deployment Configuration"
+                    echo "Image Tag: $(DEPLOY_TAG)"
+                    echo "Namespace: ${{ parameters.namespace }}"
+                    echo "Release Name: ${{ parameters.releaseName }}"
+                    echo "Helm Chart Path: ${{ parameters.helmChartPath }}"
+                  displayName: 'Show Deployment Config'
+
+                - task: AzureCLI@2
+                  displayName: 'Connect to AKS & Deploy'
+                  inputs:
+                    azureSubscription: ${{ parameters.serviceConnection }}
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -e
+
+                      IMAGE_TAG="${DEPLOY_TAG}"
+                      if [ -z "$IMAGE_TAG" ]; then
+                        echo "##[error]DEPLOY_TAG is empty!"
+                        exit 1
+                      fi
+
+                      echo "##[section]Using Image Tag: $IMAGE_TAG"
+
+                      echo ""
+                      echo "##[section]Installing kubectl & kubelogin"
+                      az aks install-cli
+                      export PATH=$PATH:/usr/local/bin
+
+                      echo ""
+                      echo "##[section]Connecting to AKS Cluster"
+                      az aks get-credentials \
+                        --resource-group ${{ parameters.aksResourceGroup }} \
+                        --name ${{ parameters.aksClusterName }} \
+                        --overwrite-existing
+
+                      kubelogin convert-kubeconfig -l azurecli
+                      kubectl cluster-info
+
+                      echo ""
+                      echo "##[section]Creating Namespace"
+                      kubectl create namespace ${{ parameters.namespace }} \
+                        --dry-run=client -o yaml | kubectl apply -f -
+
+                      echo ""
+                      echo "##[section]Installing/Upgrading ingress-nginx"
+                      helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
+                      helm repo update
+
+                      helm upgrade --install ingress-nginx ingress-nginx/ingress-nginx \
+                        --namespace ingress-nginx \
+                        --create-namespace \
+                        --set controller.replicaCount=2 \
+                        --set controller.service.type=LoadBalancer \
+                        --set controller.service.externalTrafficPolicy=Local \
+                        --set controller.admissionWebhooks.enabled=true \
+                        --wait \
+                        --timeout 10m
+
+                      echo ""
+                      echo "##[section]Waiting for ingress controller"
+                      kubectl wait \
+                        --namespace ingress-nginx \
+                        --for=condition=ready pod \
+                        -l app.kubernetes.io/component=controller \
+                        --timeout=300s
+
+                      echo ""
+                      echo "##[section]Ingress Service"
+                      kubectl get svc ingress-nginx-controller -n ingress-nginx -o wide
+
+                      echo ""
+                      echo "##[section]Cleanup: Remove stale wildcard ingress from backend namespace"
+                      kubectl delete ingress aed-backend -n backend --ignore-not-found=true
+                      echo "✓ Stale ingress cleanup done"
+
+                      echo ""
+                      echo "##[section]Deploying Application Helm Chart"
+                      helm upgrade --install \
+                        ${{ parameters.releaseName }} \
+                        ${{ parameters.helmChartPath }} \
+                        --namespace ${{ parameters.namespace }} \
+                        --create-namespace \
+                        --set image.tag=${IMAGE_TAG} \
+                        --wait \
+                        --timeout 10m \
+                        --debug
+
+                      echo ""
+                      echo "##[section]Waiting for Application Pods"
+                      kubectl wait \
+                        --for=condition=ready pod \
+                        -l app.kubernetes.io/name=${{ parameters.releaseName }} \
+                        -n ${{ parameters.namespace }} \
+                        --timeout=300s
+
+                      echo ""
+                      echo "##[section]Deployment Summary"
+                      kubectl get pods -n ${{ parameters.namespace }} -o wide
+                      kubectl get svc -n ${{ parameters.namespace }}
+                      kubectl get ingress -n ${{ parameters.namespace }} -o wide
+
+                      echo ""
+                      echo "✓ Deployment completed successfully!"
+                  env:
+                    DEPLOY_TAG: $(DEPLOY_TAG)
+
+                - task: AzureCLI@2
+                  displayName: 'Post Deployment Health Check'
+                  inputs:
+                    azureSubscription: ${{ parameters.serviceConnection }}
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -e
+
+                      echo "##[section]Pod Status"
+                      kubectl get pods -n ${{ parameters.namespace }} -o wide
+
+                      echo ""
+                      echo "##[section]Service Status"
+                      kubectl get svc -n ${{ parameters.namespace }}
+
+                      echo ""
+                      echo "##[section]Ingress Status"
+                      kubectl get ingress -n ${{ parameters.namespace }} -o wide
+
+                      echo ""
+                      echo "##[section]Ingress Controller Logs (last 30 lines)"
+                      kubectl logs -n ingress-nginx deploy/ingress-nginx-controller --tail=30 || true
+
+                      echo ""
+                      echo "✓ Health check completed!"

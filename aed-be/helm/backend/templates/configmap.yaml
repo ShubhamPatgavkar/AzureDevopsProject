@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "backend.fullname" . }}-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "backend.labels" . | nindent 4 }}
+data:
+  # Database configuration (non-sensitive)
+  DB_HOST: {{ .Values.database.host | quote }}
+  DB_PORT: {{ .Values.database.port | quote }}
+  DB_NAME: {{ .Values.database.name | quote }}
+  DB_DRIVER: {{ .Values.database.driver | quote }}
+  DB_TRUST_CERT: {{ .Values.database.trustCert | default "yes" | quote }}  # ✅ ADD THIS
+  
+  {{- if .Values.keyVault.enabled }}
+  # Azure Key Vault configuration
+  KEY_VAULT_URL: {{ .Values.keyVault.url | quote }}
+  KEY_VAULT_ENABLED: "true"
+  {{- end }}
+  
+  # Application configuration
+  FLASK_ENV: "production"
+  PORT: {{ .Values.service.targetPort | quote }}
+  
+  {{- if .Values.appInsights.enabled }}
+  # Application Insights configuration
+  APPLICATIONINSIGHTS_CONNECTION_STRING: {{ .Values.appInsights.connectionString | quote }}
+  {{- end }}

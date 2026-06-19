@@ -1,0 +1,19 @@
+# Backend Development Variables
+
+variables:
+  - name: environment
+    value: dev
+
+  # - name: dockerHubConnection
+  #   value: dockerHubConnection
+
+  # Web App Deployment
+  - name: webAppName
+    value: app-aedp-backend-dev-002
+
+  - name: resourceGroupName
+    value: rg-aedp-dev-002
+
+  # Environment Tag
+  - name: environmentTag
+    value: dev-latest

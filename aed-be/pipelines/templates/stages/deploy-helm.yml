@@ -1,0 +1,429 @@
+# templates/stages/deploy-helm.yml
+# Resolved merge: kept HEAD validation/env-block/atomic/appInsights + origin/dev DEPLOY_TAG check/cluster-info/image.repository
+
+parameters:
+  - name: stageName
+    type: string
+    default: 'DeployAKS'
+  - name: displayName
+    type: string
+    default: 'Deploy to AKS'
+  - name: dependsOn
+    type: object
+    default: []
+  - name: resolveStageName
+    type: string
+  - name: helmChartPath
+    type: string
+  - name: namespace
+    type: string
+  - name: releaseName
+    type: string
+  - name: acrLoginServer
+    type: string
+  - name: imageRepository
+    type: string
+  - name: aksClusterName
+    type: string
+  - name: aksResourceGroup
+    type: string
+  - name: serviceConnection
+    type: string
+  - name: environmentName
+    type: string
+    default: 'prod'
+  - name: runCondition
+    type: string
+    default: 'true'
+  # Backend-specific parameters
+  - name: backendClientId
+    type: string
+    default: ''
+  - name: sqlServerFqdn
+    type: string
+    default: ''
+  - name: sqlDatabaseName
+    type: string
+    default: ''
+  - name: keyVaultUrl
+    type: string
+  - name: variableGroupName
+    type: string
+    default: 'prod-aks-config'
+
+stages:
+  - stage: ${{ parameters.stageName }}
+    displayName: ${{ parameters.displayName }}
+    dependsOn: ${{ parameters.dependsOn }}
+    condition: and(not(failed()), not(canceled()), ${{ parameters.runCondition }})
+
+    variables:
+      - group: ${{ parameters.variableGroupName }}
+   
+    jobs:
+      - deployment: DeployToAKS
+        displayName: 'Deploy to AKS with Helm'
+        pool:
+          vmImage: ubuntu-latest
+        environment:
+          name: ${{ parameters.environmentName }}
+        variables:
+          DEPLOY_TAG: $[stageDependencies.${{ parameters.resolveStageName }}.ResolveImageTag.outputs['resolveTag.DEPLOY_TAG']]
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                # ================================================================
+                # Step 1: Display Configuration
+                # ================================================================
+                - script: |
+                    if [ -z "$(DEPLOY_TAG)" ]; then
+                      echo "##[error]DEPLOY_TAG is empty!"
+                      exit 1
+                    fi
+                    echo "##[section]Deployment Configuration"
+                    echo "Image Tag: $(DEPLOY_TAG)"
+                    echo "Namespace: ${{ parameters.namespace }}"
+                    echo "Release: ${{ parameters.releaseName }}"
+                    echo "Helm Chart: ${{ parameters.helmChartPath }}"
+                    echo "AKS Cluster: ${{ parameters.aksClusterName }}"
+                    echo "Resource Group: ${{ parameters.aksResourceGroup }}"
+                  displayName: 'Validate Configuration'
+
+                # ================================================================
+                # Step 2: Validate Variables from Variable Group
+                # ================================================================
+                - script: |
+                    echo "##[section]═══════════════════════════════════════════════════"
+                    echo "##[section]VARIABLE GROUP VALIDATION"
+                    echo "##[section]═══════════════════════════════════════════════════"
+                    
+                    # Check if variables from group are loaded
+                    if [ -z "$(SQL_SERVER_FQDN)" ]; then
+                      echo "##[warning]SQL_SERVER_FQDN is EMPTY in variable group!"
+                    else
+                      echo "✓ SQL_SERVER_FQDN: $(SQL_SERVER_FQDN)"
+                    fi
+                    
+                    if [ -z "$(SQL_DATABASE_NAME)" ]; then
+                      echo "##[warning]SQL_DATABASE_NAME is EMPTY in variable group!"
+                    else
+                      echo "✓ SQL_DATABASE_NAME: $(SQL_DATABASE_NAME)"
+                    fi
+                    
+                    if [ -z "$(KEY_VAULT_URL)" ]; then
+                      echo "##[warning]KEY_VAULT_URL is EMPTY in variable group!"
+                    else
+                      echo "✓ KEY_VAULT_URL: $(KEY_VAULT_URL)"
+                    fi
+                    
+                    if [ -z "$(BACKEND_WORKLOAD_IDENTITY_CLIENT_ID)" ]; then
+                      echo "##[warning]BACKEND_WORKLOAD_IDENTITY_CLIENT_ID is EMPTY!"
+                    else
+                      echo "✓ BACKEND_WORKLOAD_IDENTITY_CLIENT_ID: $(BACKEND_WORKLOAD_IDENTITY_CLIENT_ID)"
+                    fi
+                    
+                    if [ -z "$(APP_INSIGHTS_CONNECTION_STRING)" ]; then
+                      echo "##[warning]APP_INSIGHTS_CONNECTION_STRING is EMPTY!"
+                    else
+                      echo "✓ APP_INSIGHTS_CONNECTION_STRING: [REDACTED]"
+                    fi
+                    
+                    echo ""
+                  displayName: 'Validate Variables from Group'
+
+                # ================================================================
+                # Step 3: Verify Parameters Passed from Main Pipeline
+                # ================================================================
+                - script: |
+                    echo "##[section]═══════════════════════════════════════════════════"
+                    echo "##[section]PARAMETERS PASSED FROM MAIN PIPELINE"
+                    echo "##[section]═══════════════════════════════════════════════════"
+                    echo "sqlServerFqdn: ${{ parameters.sqlServerFqdn }}"
+                    echo "sqlDatabaseName: ${{ parameters.sqlDatabaseName }}"
+                    echo "keyVaultUrl: ${{ parameters.keyVaultUrl }}"
+                    echo "backendClientId: ${{ parameters.backendClientId }}"
+                    echo ""
+                  displayName: 'Display Parameters'
+
+                # ================================================================
+                # Step 4: Deploy to AKS with Helm
+                # ================================================================
+                - task: AzureCLI@2
+                  displayName: 'Connect to AKS & Deploy Helm Chart'
+                  inputs:
+                    azureSubscription: ${{ parameters.serviceConnection }}
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -e
+
+                      echo "##[section]HELM DEPLOYMENT"
+
+                      IMAGE_TAG="${DEPLOY_TAG}"
+                      if [ -z "$IMAGE_TAG" ]; then
+                        echo "##[error]ERROR: DEPLOY_TAG is empty!"
+                        exit 1
+                      fi
+                      echo "✓ Image Tag: $IMAGE_TAG"
+
+                      echo ""
+                      echo "Validating environment variables..."
+
+                      if [ -z "$SQL_SERVER" ]; then
+                        echo "##[error]ERROR: SQL_SERVER is empty!"
+                        exit 1
+                      fi
+                      echo "✓ SQL_SERVER: $SQL_SERVER"
+
+                      if [ -z "$SQL_DB_NAME" ]; then
+                        echo "##[error]ERROR: SQL_DB_NAME is empty!"
+                        exit 1
+                      fi
+                      echo "✓ SQL_DB_NAME: $SQL_DB_NAME"
+
+                      if [ -z "$KV_URL" ]; then
+                        echo "##[error]ERROR: KV_URL is empty!"
+                        exit 1
+                      fi
+                      echo "✓ KV_URL: $KV_URL"
+
+                      if [ -z "$BACKEND_CLIENT_ID" ]; then
+                        echo "##[error]ERROR: BACKEND_CLIENT_ID is empty!"
+                        exit 1
+                      fi
+                      echo "✓ BACKEND_CLIENT_ID: [REDACTED]"
+
+                      echo ""
+                      echo "Installing kubelogin and kubectl..."
+                      az aks install-cli
+                      export PATH=$PATH:/usr/local/bin
+                      echo "✓ Tools installed"
+
+                      echo ""
+                      echo "Connecting to AKS cluster..."
+                      az aks get-credentials \
+                        --resource-group ${{ parameters.aksResourceGroup }} \
+                        --name ${{ parameters.aksClusterName }} \
+                        --overwrite-existing
+                      
+                      kubelogin convert-kubeconfig -l azurecli
+                      echo "✓ Connected to AKS: ${{ parameters.aksClusterName }}"
+                      kubectl cluster-info
+
+                      echo ""
+                      echo "Creating namespace '${{ parameters.namespace }}'..."
+                      kubectl create namespace ${{ parameters.namespace }} --dry-run=client -o yaml | kubectl apply -f -
+                      echo "✓ Namespace ready"
+
+                      echo ""
+                      echo "Deploying Helm chart..."
+                      echo "Release: ${{ parameters.releaseName }}"
+                      echo "Chart Path: ${{ parameters.helmChartPath }}"
+                      echo "Image: ${{ parameters.acrLoginServer }}/${{ parameters.imageRepository }}:${IMAGE_TAG}"
+
+                      echo ""
+                      echo "Cleanup: Removing stale ingress from backend namespace (if exists)..."
+                      kubectl delete ingress aed-backend -n ${{ parameters.namespace }} --ignore-not-found=true
+                      echo "✓ Stale ingress cleanup done"
+
+                      helm upgrade --install ${{ parameters.releaseName }} ${{ parameters.helmChartPath }} \
+                        --namespace ${{ parameters.namespace }} \
+                        --create-namespace \
+                        --set image.repository=${{ parameters.acrLoginServer }}/${{ parameters.imageRepository }} \
+                        --set image.tag="${IMAGE_TAG}" \
+                        --set serviceAccount.annotations."azure\.workload\.identity/client-id"="${BACKEND_CLIENT_ID}" \
+                        --set database.host="${SQL_SERVER}" \
+                        --set database.port=1433 \
+                        --set database.name="${SQL_DB_NAME}" \
+                        --set keyVault.url="${KV_URL}" \
+                        --set appInsights.enabled=true \
+                        --set appInsights.connectionString="${APP_INSIGHTS_CONNECTION_STRING}" \
+                        --wait \
+                        --timeout 8m \
+                        --atomic
+
+                      echo "✓ Helm deployment completed"
+                  env:
+                    DEPLOY_TAG: $(DEPLOY_TAG)
+                    BACKEND_CLIENT_ID: ${{ parameters.backendClientId }}
+                    SQL_SERVER: ${{ parameters.sqlServerFqdn }}
+                    SQL_DB_NAME: ${{ parameters.sqlDatabaseName }}
+                    KV_URL: ${{ parameters.keyVaultUrl }}
+                    APP_INSIGHTS_CONNECTION_STRING: $(APP_INSIGHTS_CONNECTION_STRING)
+
+                # ================================================================
+                # Step 5: Verify ConfigMap
+                # ================================================================
+                - task: AzureCLI@2
+                  displayName: 'Verify ConfigMap'
+                  inputs:
+                    azureSubscription: ${{ parameters.serviceConnection }}
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      echo "##[section]═══════════════════════════════════════════════════"
+                      echo "##[section]CONFIGMAP VERIFICATION"
+                      echo "##[section]═══════════════════════════════════════════════════"
+                      
+                      az aks install-cli
+                      export PATH=$PATH:/usr/local/bin
+                      
+                      az aks get-credentials \
+                        --resource-group ${{ parameters.aksResourceGroup }} \
+                        --name ${{ parameters.aksClusterName }} \
+                        --overwrite-existing
+                      
+                      kubelogin convert-kubeconfig -l azurecli
+                      
+                      echo "ConfigMap Contents:"
+                      kubectl get configmap -n ${{ parameters.namespace }} aed-backend-config -o yaml
+                      
+                      echo ""
+                      echo "Extracting values:"
+                      kubectl get configmap -n ${{ parameters.namespace }} aed-backend-config -o jsonpath='{.data.DB_HOST}' | xargs echo "DB_HOST:"
+                      kubectl get configmap -n ${{ parameters.namespace }} aed-backend-config -o jsonpath='{.data.DB_NAME}' | xargs echo "DB_NAME:"
+                      kubectl get configmap -n ${{ parameters.namespace }} aed-backend-config -o jsonpath='{.data.DB_PORT}' | xargs echo "DB_PORT:"
+                      echo ""
+
+                # ================================================================
+                # Step 6: Display Pod Status
+                # ================================================================
+                - task: AzureCLI@2
+                  displayName: 'Display Pod Status'
+                  inputs:
+                    azureSubscription: ${{ parameters.serviceConnection }}
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      echo "##[section]═══════════════════════════════════════════════════"
+                      echo "##[section]POD STATUS"
+                      echo "##[section]═══════════════════════════════════════════════════"
+                      
+                      az aks install-cli
+                      export PATH=$PATH:/usr/local/bin
+                      
+                      az aks get-credentials \
+                        --resource-group ${{ parameters.aksResourceGroup }} \
+                        --name ${{ parameters.aksClusterName }} \
+                        --overwrite-existing
+                      
+                      kubelogin convert-kubeconfig -l azurecli
+                      
+                      echo "Deployment Status:"
+                      kubectl get deployment -n ${{ parameters.namespace }} -l app.kubernetes.io/name=${{ parameters.releaseName }}
+                      
+                      echo ""
+                      echo "Pod Status:"
+                      kubectl get pods -n ${{ parameters.namespace }} -l app.kubernetes.io/name=${{ parameters.releaseName }}
+                      
+                      echo ""
+                      echo "Service Status:"
+                      kubectl get svc -n ${{ parameters.namespace }} -l app.kubernetes.io/name=${{ parameters.releaseName }}
+                      
+                      echo ""
+
+                # ================================================================
+                # Step 7: Health Check - Wait for Ready
+                # ================================================================
+                - task: AzureCLI@2
+                  displayName: 'Health Check - Wait for Pods Ready'
+                  inputs:
+                    azureSubscription: ${{ parameters.serviceConnection }}
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      echo "##[section]═══════════════════════════════════════════════════"
+                      echo "##[section]HEALTH CHECK - WAITING FOR PODS"
+                      echo "##[section]═══════════════════════════════════════════════════"
+                      
+                      az aks install-cli
+                      export PATH=$PATH:/usr/local/bin
+                      
+                      az aks get-credentials \
+                        --resource-group ${{ parameters.aksResourceGroup }} \
+                        --name ${{ parameters.aksClusterName }} \
+                        --overwrite-existing
+                      
+                      kubelogin convert-kubeconfig -l azurecli
+                      
+                      echo "Waiting for pods to become ready (timeout: 5m)..."
+                      
+                      if kubectl wait --for=condition=ready pod \
+                        -l app.kubernetes.io/name=${{ parameters.releaseName }} \
+                        -n ${{ parameters.namespace }} \
+                        --timeout=300s; then
+                        echo ""
+                        echo "✓ Pods are ready!"
+                      else
+                        echo ""
+                        echo "##[warning]Pods did not become ready in time"
+
+                        echo "Pod Details:"
+                        kubectl get pods -n ${{ parameters.namespace }} -l app.kubernetes.io/name=${{ parameters.releaseName }} -o wide
+
+                        echo ""
+                        echo "Pod Descriptions:"
+                        kubectl describe pods -n ${{ parameters.namespace }} -l app.kubernetes.io/name=${{ parameters.releaseName }}
+
+                        echo ""
+                        echo "Recent Events:"
+                        kubectl get events -n ${{ parameters.namespace }} --sort-by='.lastTimestamp' | tail -20
+
+                        echo ""
+                        echo "Pod Logs (last 100 lines):"
+                        POD_NAME=$(kubectl get pods -n ${{ parameters.namespace }} -l app.kubernetes.io/name=${{ parameters.releaseName }} -o jsonpath='{.items[0].metadata.name}')
+                        if [ ! -z "$POD_NAME" ]; then
+                          kubectl logs -n ${{ parameters.namespace }} "$POD_NAME" --tail=100
+                        fi
+
+                        exit 1
+                      fi
+
+                # ================================================================
+                # Step 8: Final Validation
+                # ================================================================
+                - task: AzureCLI@2
+                  displayName: 'Final Validation'
+                  inputs:
+                    azureSubscription: ${{ parameters.serviceConnection }}
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      echo "##[section]═══════════════════════════════════════════════════"
+                      echo "##[section]FINAL DEPLOYMENT VALIDATION"
+                      echo "##[section]═══════════════════════════════════════════════════"
+
+                      az aks install-cli
+                      export PATH=$PATH:/usr/local/bin
+
+                      az aks get-credentials \
+                        --resource-group ${{ parameters.aksResourceGroup }} \
+                        --name ${{ parameters.aksClusterName }} \
+                        --overwrite-existing
+
+                      kubelogin convert-kubeconfig -l azurecli
+
+                      echo "Deployment Summary:"
+                      echo "  Release: ${{ parameters.releaseName }}"
+                      echo "  Namespace: ${{ parameters.namespace }}"
+
+                      REPLICAS=$(kubectl get deployment -n ${{ parameters.namespace }} ${{ parameters.releaseName }} -o jsonpath='{.status.replicas}')
+                      READY=$(kubectl get deployment -n ${{ parameters.namespace }} ${{ parameters.releaseName }} -o jsonpath='{.status.readyReplicas}')
+
+                      echo "  Desired Replicas: ${REPLICAS}"
+                      echo "  Ready Replicas: ${READY}"
+
+                      kubectl get deployment -n ${{ parameters.namespace }}
+                      kubectl get pods -n ${{ parameters.namespace }}
+                      kubectl get svc -n ${{ parameters.namespace }}
+
+                      if [ "$REPLICAS" == "$READY" ]; then
+                        echo ""
+                        echo "✓✓✓ DEPLOYMENT SUCCESSFUL ✓✓✓"
+                      else
+                        echo ""
+                        echo "##[warning]Not all replicas are ready: Desired=${REPLICAS}, Ready=${READY}"
+                      fi

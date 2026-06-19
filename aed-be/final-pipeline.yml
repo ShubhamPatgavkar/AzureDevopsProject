@@ -1,0 +1,45 @@
+# ============================================================
+# Backend CI/CD - Final Unified Orchestrator
+# Reproduces unified-backend-pipeline.yml flow by composing
+# the environment pipeline templates.
+# ============================================================
+name: Backend-$(Date:yyyyMMdd)$(Rev:.r)
+ 
+trigger:
+  branches:
+    include:
+      - feature/btest
+      - dev
+      - qa
+      - prod
+  paths:
+    exclude:
+      - README.md
+      - docs/*
+      - helm/DEPLOY.md
+      - helm/KEYVAULT-SETUP.md
+      - helm/WORKLOAD-IDENTITY-EXPLAINED.md
+ 
+pr: none
+ 
+pool:
+  vmImage: ubuntu-latest
+ 
+variables:
+  - group: spn-credentials
+  - group: prod-aks-config
+  - group: vg-common-be
+ 
+  - ${{ if in(variables['Build.SourceBranch'], 'refs/heads/dev', 'refs/heads/feature/btest') }}:
+    - template: /pipelines/templates/variables/dev.yml
+ 
+  - ${{ if eq(variables['Build.SourceBranch'], 'refs/heads/qa') }}:
+    - template: /pipelines/templates/variables/qa.yml
+ 
+  - ${{ if eq(variables['Build.SourceBranch'], 'refs/heads/prod') }}:
+    - template: /pipelines/templates/variables/prod.yml
+ 
+stages:
+  - template: /pipelines/dev-backend-pipeline.yml
+  - template: /pipelines/qa-backend-pipeline.yml
+  - template: /pipelines/prod-backend-pipeline.yml

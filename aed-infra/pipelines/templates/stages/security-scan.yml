@@ -1,0 +1,31 @@
+parameters:
+  - name: workingDirectory
+    type: string
+  - name: softFail
+    type: boolean
+    default: true
+  - name: dependsOn
+    type: object
+    default: ['FormatValidate']
+
+stages:
+  - stage: SecurityScan
+    displayName: '2. Security Scan'
+    dependsOn: ${{ parameters.dependsOn }}
+
+    jobs:
+      - job: Checkov
+        displayName: 'Checkov Scan'
+        steps:
+          - template: ../steps/checkov.yml
+            parameters:
+              targetDirectory: ${{ parameters.workingDirectory }}
+              softFail: ${{ parameters.softFail }}
+
+      - job: Tfsec
+        displayName: 'Tfsec Scan'
+        steps:
+          - template: ../steps/tfsec.yml
+            parameters:
+              targetDirectory: ${{ parameters.workingDirectory }}
+              softFail: ${{ parameters.softFail }}

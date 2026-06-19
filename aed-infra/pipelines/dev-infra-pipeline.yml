@@ -1,0 +1,33 @@
+trigger:
+  branches:
+    include:
+      - dev
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  - group: spn-credentials
+  - template: templates/variables/dev.yml
+
+stages:
+  - template: templates/stages/validate.yml
+    parameters:
+      workingDirectory: $(workingDirectory)
+      terraformVersion: $(terraformVersion)
+
+  - template: templates/stages/security-scan.yml
+    parameters:
+      workingDirectory: $(workingDirectory)
+      softFail: true
+
+  - template: templates/stages/plan.yml
+    parameters:
+      workingDirectory: $(workingDirectory)
+      terraformVersion: $(terraformVersion)
+
+  - template: templates/stages/apply.yml
+    parameters:
+      workingDirectory: $(workingDirectory)
+      terraformVersion: $(terraformVersion)
+      environment: dev

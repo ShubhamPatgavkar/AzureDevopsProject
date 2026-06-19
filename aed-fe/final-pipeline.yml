@@ -1,0 +1,40 @@
+# ============================================================
+# Unified Frontend CI/CD Pipeline composed from environment
+# pipeline templates.
+# ============================================================
+ 
+trigger:
+  branches:
+    include:
+      - dev
+      - qa
+      - prod
+      - feature/pipeline-testing
+  paths:
+    exclude:
+      - README.md
+      - docs/*
+ 
+pr: none
+ 
+pool:
+  vmImage: ubuntu-latest
+ 
+variables:
+  - group: spn-credentials
+  - group: prod-aks-config
+  - group: vg-common-fe
+ 
+  - ${{ if in(variables['Build.SourceBranch'], 'refs/heads/dev', 'refs/heads/feature/pipeline-testing') }}:
+    - template: pipelines/templates/variables/dev.yml
+ 
+  - ${{ if eq(variables['Build.SourceBranch'], 'refs/heads/qa') }}:
+    - template: pipelines/templates/variables/qa.yml
+ 
+  - ${{ if eq(variables['Build.SourceBranch'], 'refs/heads/prod') }}:
+    - template: pipelines/templates/variables/prod.yml
+ 
+stages:
+  - template: pipelines/dev-frontend-pipeline.yml
+  - template: pipelines/qa-frontend-pipeline.yml
+  - template: pipelines/prod-frontend-pipeline.yml

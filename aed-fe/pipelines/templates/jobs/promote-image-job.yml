@@ -1,0 +1,64 @@
+parameters:
+  - name: jobName
+    type: string
+    default: PromoteImage
+  - name: displayName
+    type: string
+    default: 'Promote image tag'
+  - name: dependsOn
+    type: object
+    default: []
+  - name: resolveJobName
+    type: string
+    default: ResolveTag
+  - name: imageRepository
+    type: string
+  - name: acrName
+    type: string
+  - name: acrLoginServer
+    type: string
+  - name: serviceConnection
+    type: string
+    default: ''
+  - name: environmentTag
+    type: string
+    default: ''
+
+jobs:
+  - job: ${{ parameters.jobName }}
+    displayName: ${{ parameters.displayName }}
+    dependsOn: ${{ parameters.dependsOn }}
+    variables:
+      DEPLOY_TAG: $[ dependencies.${{ parameters.resolveJobName }}.outputs['resolveTag.DEPLOY_TAG'] ]
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - checkout: none
+
+      - task: AzureCLI@2
+        displayName: 'az acr import (no rebuild)'
+        inputs:
+          azureSubscription: ${{ parameters.serviceConnection }}
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            set -e
+
+            echo "##[section]Promoting Image"
+            echo "Source : ${{ parameters.imageRepository }}:$(DEPLOY_TAG)"
+            echo "Target : ${{ parameters.imageRepository }}:${{ parameters.environmentTag }}"
+
+            echo "##[section]Checking source tag in ACR"
+            az acr repository show-tags \
+              --name ${{ parameters.acrName }} \
+              --repository ${{ parameters.imageRepository }} \
+              --orderby time_desc \
+              --top 20 -o table || true
+
+            az acr import \
+              --name ${{ parameters.acrName }} \
+              --source ${{ parameters.acrLoginServer }}/${{ parameters.imageRepository }}:$(DEPLOY_TAG) \
+              --image ${{ parameters.imageRepository }}:${{ parameters.environmentTag }} \
+              --force
+
+            echo "${{ parameters.imageRepository }}:$(DEPLOY_TAG) is now also tagged ${{ parameters.environmentTag }}"

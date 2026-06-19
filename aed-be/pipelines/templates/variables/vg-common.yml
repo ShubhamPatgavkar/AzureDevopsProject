@@ -1,0 +1,23 @@
+variables:
+  - name: imageName
+    value: aed-backend
+
+  - name: imageRepository
+    value: aed-backend
+
+  - name: dockerfilePath
+    value: Dockerfile
+
+  - name: dockerHubConnection
+    value: dockerHubConnection
+
+  - name: serviceConnection
+    value: dev-az-connection
+
+  - name: acrName
+    value: acrsharedinc001
+
+  - name: acrLoginServer
+    value: acrsharedinc001.azurecr.io
+
+ 

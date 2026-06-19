@@ -1,0 +1,29 @@
+# =============================================================================
+# PROD Environment Variables
+# =============================================================================
+variables:
+  - name: environment
+    value: prod
+
+  - name: workingDirectory
+    value: environments/prod
+
+  - name: terraformVersion
+    value: 1.9.5
+
+  - name: azureRegion
+    value: northeurope
+
+  # === Backend (for destroy pipeline state backup) ===
+  - name: backendStorageAccount
+    value: staedptfstateinc001
+  - name: backendContainerName
+    value: tfstate
+  - name: backendStateKey
+    value: prod.terraform.tfstate
+  - name: backendResourceGroup
+    value: rg-aedp-shared-inc-001
+  - name: backupContainerName
+    value: tfstate-backups
+  - name: serviceConnection
+    value: dev-az-connection

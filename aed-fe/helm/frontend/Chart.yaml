@@ -1,0 +1,15 @@
+apiVersion: v2
+name: aed-frontend
+description: Helm chart for AED Frontend - Flask-based web application
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - aed
+  - frontend
+  - flask
+  - web
+  - azure
+maintainers:
+  - name: DevOps Team
+    email: devops@example.com

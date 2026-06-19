@@ -1,0 +1,128 @@
+parameters:
+  - name: deploymentName
+    type: string
+    default: DeployToWebApp
+  - name: displayName
+    type: string
+    default: 'Deploy to Web App'
+  - name: dependsOn
+    type: object
+    default: []
+  - name: resolveJobName
+    type: string
+    default: ''
+  - name: imageRepository
+    type: string
+  - name: acrLoginServer
+    type: string
+  - name: webAppName
+    type: string
+  - name: resourceGroupName
+    type: string
+  - name: environment
+    type: string
+  - name: useResolvedTag
+    type: boolean
+    default: false
+  - name: serviceConnection
+    type: string
+    default: ''
+
+jobs:
+  - deployment: ${{ parameters.deploymentName }}
+    displayName: ${{ parameters.displayName }}
+    dependsOn: ${{ parameters.dependsOn }}
+    environment: ${{ parameters.environment }}
+    pool:
+      vmImage: ubuntu-latest
+    ${{ if eq(parameters.useResolvedTag, true) }}:
+      variables:
+        IMAGE_TAG: $[ dependencies.${{ parameters.resolveJobName }}.outputs['resolveTag.DEPLOY_TAG'] ]
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+            - ${{ if eq(parameters.useResolvedTag, false) }}:
+                - task: DownloadPipelineArtifact@2
+                  displayName: Download Image Tag
+                  inputs:
+                    artifact: image-tag
+                    path: $(Pipeline.Workspace)/tag
+
+                - script: |
+                    IMAGE_TAG=$(cat $(Pipeline.Workspace)/tag/image-tag.txt)
+                    echo "##vso[task.setvariable variable=IMAGE_TAG]$IMAGE_TAG"
+                    echo "##[section]Deploying Image Tag: $IMAGE_TAG"
+                  displayName: Read Image Tag
+
+            - ${{ if eq(parameters.useResolvedTag, true) }}:
+                - script: |
+                    if [ -z "$(IMAGE_TAG)" ]; then
+                      echo "##[error]IMAGE_TAG is empty!"
+                      exit 1
+                    fi
+                    echo "##[section]Deploying Image Tag: $(IMAGE_TAG)"
+                  displayName: Validate Resolved Tag
+
+            - task: AzureCLI@2
+              displayName: Deploy to Azure Web App
+              inputs:
+                azureSubscription: ${{ parameters.serviceConnection }}
+                scriptType: bash
+                scriptLocation: inlineScript
+                inlineScript: |
+                  set -e
+
+                  IMAGE_NAME='${{ parameters.acrLoginServer }}/${{ parameters.imageRepository }}:$(IMAGE_TAG)'
+
+                  echo "##[section]Deploying container to Web App"
+                  echo "Web App       : ${{ parameters.webAppName }}"
+                  echo "Resource Group: ${{ parameters.resourceGroupName }}"
+                  echo "Image         : $IMAGE_NAME"
+
+                  az webapp config container set \
+                    --name ${{ parameters.webAppName }} \
+                    --resource-group ${{ parameters.resourceGroupName }} \
+                    --container-image-name "$IMAGE_NAME"
+
+                  az webapp restart \
+                    --name ${{ parameters.webAppName }} \
+                    --resource-group ${{ parameters.resourceGroupName }}
+
+            - task: AzureCLI@2
+              displayName: Verify Deployment
+              inputs:
+                azureSubscription: ${{ parameters.serviceConnection }}
+                scriptType: bash
+                scriptLocation: inlineScript
+                inlineScript: |
+                  set -e
+
+                  echo "##[section]Waiting for deployment to stabilize..."
+                  sleep 30
+
+                  echo ""
+                  echo "##[section]Deployment Status"
+
+                  STATE=$(az webapp show \
+                    --name ${{ parameters.webAppName }} \
+                    --resource-group ${{ parameters.resourceGroupName }} \
+                    --query "state" -o tsv)
+
+                  CONTAINER_IMAGE=$(az webapp config container show \
+                    --name ${{ parameters.webAppName }} \
+                    --resource-group ${{ parameters.resourceGroupName }} \
+                    --query "[?name=='DOCKER_CUSTOM_IMAGE_NAME'].value" -o tsv)
+
+                  echo "Web App State: $STATE"
+                  echo "Container Image: $CONTAINER_IMAGE"
+
+                  if [ "$STATE" == "Running" ]; then
+                    echo ""
+                    echo "Deployment successful"
+                    echo "Image: ${{ parameters.acrLoginServer }}/${{ parameters.imageRepository }}:$(IMAGE_TAG)"
+                  else
+                    echo ""
+                    echo "Web App is not running. State: $STATE"
+                    exit 1
+                  fi

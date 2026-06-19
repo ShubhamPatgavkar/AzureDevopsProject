@@ -1,0 +1,22 @@
+# Backend QA Variables
+
+variables:
+  - name: environment
+    value: qa
+
+  # - name: serviceConnection
+  #   value: dev-az-connection
+
+  # Web App Deployment
+  - name: webAppName
+    value: app-aedp-backend-qa-001
+
+  - name: resourceGroupName
+    value: rg-aedp-qa-001
+
+  # Environment Tags
+  - name: sourceEnvironmentTag
+    value: dev-latest
+
+  - name: environmentTag
+    value: qa-latest

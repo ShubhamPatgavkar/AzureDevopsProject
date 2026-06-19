@@ -1,0 +1,137 @@
+parameters:
+  - name: dependsOn
+    type: object
+    default: []
+  - name: runCondition
+    type: string
+    default: 'true'
+  - name: stageName
+    type: string
+    default: 'SecurityScan'
+  - name: imageName
+    type: string
+  - name: imageTag
+    type: string
+    default: ''
+  - name: dockerHubConnection
+    type: string
+
+stages:
+  - stage: ${{ parameters.stageName }}
+    displayName: '3. Security Scanning'
+    dependsOn: ${{ parameters.dependsOn }}
+    condition: ${{ parameters.runCondition }}
+    jobs:
+      # ── Job A: Trivy ─────────────────────────────────────────
+      - job: TrivyScan
+        displayName: Trivy Vulnerability Scan
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: DownloadPipelineArtifact@2
+            displayName: Download Image Artifact
+            inputs:
+              artifact: docker-image
+              path: $(Pipeline.Workspace)/image
+
+          - task: DownloadPipelineArtifact@2
+            displayName: Download Image Tag
+            inputs:
+              artifact: image-tag
+              path: $(Pipeline.Workspace)/tag
+
+          - script: |
+              IMAGE_TAG=$(cat $(Pipeline.Workspace)/tag/image-tag.txt)
+              echo "##vso[task.setvariable variable=IMAGE_TAG]$IMAGE_TAG"
+            displayName: 'Read Image Tag'
+
+          - script: docker load -i $(Pipeline.Workspace)/image/image.tar
+            displayName: Load Docker Image
+
+          - script: |
+              sudo apt-get install -y wget apt-transport-https gnupg
+              wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key \
+                | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
+              echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb $(lsb_release -sc) main" \
+                | sudo tee /etc/apt/sources.list.d/trivy.list
+              sudo apt-get update -qq
+              sudo apt-get install -y trivy
+            displayName: Install Trivy
+
+          - script: |
+              mkdir -p $(Build.ArtifactStagingDirectory)/trivy
+              trivy image --format sarif \
+                --output $(Build.ArtifactStagingDirectory)/trivy/trivy-results.sarif \
+                --severity HIGH,CRITICAL \
+                ${{ parameters.imageName }}:$(IMAGE_TAG)
+              trivy image --format table \
+                --output $(Build.ArtifactStagingDirectory)/trivy/trivy-report.txt \
+                --severity HIGH,CRITICAL \
+                ${{ parameters.imageName }}:$(IMAGE_TAG)
+              trivy image --exit-code 1 --severity CRITICAL --ignore-unfixed \
+                ${{ parameters.imageName }}:$(IMAGE_TAG) || echo "Critical vulnerabilities found"
+            displayName: Run Trivy Scan
+            continueOnError: true
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish Trivy Artifacts
+            condition: always()
+            inputs:
+              targetPath: $(Build.ArtifactStagingDirectory)/trivy
+              artifact: trivy-scan-results
+              publishLocation: pipeline
+
+      # ── Job B: Docker Scout ──────────────────────────────────
+      - job: DockerScoutScan
+        displayName: Docker Scout Scan
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: DownloadPipelineArtifact@2
+            displayName: Download Image Artifact
+            inputs:
+              artifact: docker-image
+              path: $(Pipeline.Workspace)/image
+
+          - task: DownloadPipelineArtifact@2
+            displayName: Download Image Tag
+            inputs:
+              artifact: image-tag
+              path: $(Pipeline.Workspace)/tag
+
+          - script: |
+              IMAGE_TAG=$(cat $(Pipeline.Workspace)/tag/image-tag.txt)
+              echo "##vso[task.setvariable variable=IMAGE_TAG]$IMAGE_TAG"
+            displayName: 'Read Image Tag'
+
+          - script: docker load -i $(Pipeline.Workspace)/image/image.tar
+            displayName: Load Docker Image
+
+          - script: |
+              curl -sSL https://raw.githubusercontent.com/docker/scout-cli/main/install.sh | sh
+            displayName: Install Docker Scout
+
+          - task: Docker@2
+            displayName: Login to Docker Hub
+            inputs:
+              command: login
+              containerRegistry: ${{ parameters.dockerHubConnection }}
+
+          - script: |
+              mkdir -p $(Build.ArtifactStagingDirectory)/scout
+              docker scout cves --format sarif \
+                --output $(Build.ArtifactStagingDirectory)/scout/scout-results.sarif \
+                ${{ parameters.imageName }}:$(IMAGE_TAG) || true
+              docker scout cves --format markdown \
+                --output $(Build.ArtifactStagingDirectory)/scout/scout-report.md \
+                ${{ parameters.imageName }}:$(IMAGE_TAG) || true
+            displayName: Run Docker Scout Scan
+            continueOnError: true
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish Scout Artifacts
+            condition: always()
+            inputs:
+              targetPath: $(Build.ArtifactStagingDirectory)/scout
+              artifact: scout-scan-results
+              publishLocation: pipeline
